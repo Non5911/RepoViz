@@ -32,8 +32,16 @@ def build_graph(repo_root: str) -> GraphResponse:
         for imp in parse_data['imports']:
             module_name = imp['module']
             target_id = None
+            
+            # FIX: Convert Python import syntax (a.b.c) to file path syntax (a/b/c)
+            module_path = module_name.replace('.', '/')
+            
             for p, p_id in path_to_id.items():
-                if module_name in p:
+                # Strip extension for accurate matching (e.g., 'cache/db.py' -> 'cache/db')
+                p_stem = str(Path(p).with_suffix(''))
+                
+                # FIX: Exact suffix match prevents greedy substring collisions
+                if p_stem.endswith(f"/{module_path}") or p_stem == module_path:
                     target_id = p_id
                     break
             

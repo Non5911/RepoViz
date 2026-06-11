@@ -29,8 +29,37 @@ def parse_file(file_path: str, repo_root: str) -> dict:
             for node in ast.walk(tree):
                 if isinstance(node, ast.Import):
                     imports.extend([{'module': n.name} for n in node.names])
-                elif isinstance(node, ast.ImportFrom) and node.module:
-                    imports.append({'module': node.module})
+                
+                elif isinstance(node, ast.ImportFrom):
+                    module = node.module
+                    if node.level > 0:
+                        # FIX: Reconstruct the full path for relative imports using the repo root
+                        try:
+                            rel_dir = fp.parent.resolve().relative_to(Path(repo_root).resolve())
+                            parts = list(rel_dir.parts)
+                            for _ in range(node.level - 1):
+                                if parts: parts.pop()
+                            
+                            base = ".".join(parts)
+                            if module:
+                                resolved = f"{base}.{module}" if base else module
+                                imports.append({'module': resolved})
+                                # Also track the imported names in case they are actually files
+                                for n in node.names:
+                                    imports.append({'module': f"{resolved}.{n.name}"})
+                            else:
+                                for n in node.names:
+                                    resolved = f"{base}.{n.name}" if base else n.name
+                                    imports.append({'module': resolved})
+                        except ValueError:
+                            if module: imports.append({'module': module})
+                    
+                    elif module:
+                        imports.append({'module': module})
+                        # Track names for absolute from-imports too
+                        for n in node.names:
+                            imports.append({'module': f"{module}.{n.name}"})
+                            
                 elif isinstance(node, (ast.If, ast.For, ast.While, ast.Try)):
                     complexity += 1
         except SyntaxError:

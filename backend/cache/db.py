@@ -49,10 +49,25 @@ def set_cached(cache_key: str, summary: str):
             "INSERT OR REPLACE INTO ai_cache (file_hash, model_version, summary) VALUES (?,?,?)",
             (cache_key, MODEL_VERSION, summary)
         )
-def log_scan(repo_path: str, stats: dict):
+
+def log_scan(repo_path: str, stats):
+    # Safely extract data whether stats is a Pydantic v2 model, v1 model, or dict
+    if hasattr(stats, "model_dump"):
+        data = stats.model_dump()
+    elif hasattr(stats, "dict"):
+        data = stats.dict()
+    else:
+        data = stats if isinstance(stats, dict) else vars(stats)
+        
+    total_files = data.get("total_files", 0)
+    total_loc = data.get("total_loc", 0)
+    
+    # Calculate counts from the lists provided by RepoStats
+    cycle_count = len(data.get("cyclic_nodes", []))
+    dead_count = len(data.get("dead_files", []))
+
     with get_conn() as conn:
         conn.execute("""
             INSERT INTO scan_history (repo_path, total_files, total_loc, cycle_count, dead_count)
             VALUES (?, ?, ?, ?, ?)
-        """, (repo_path, stats.get("total_files", 0), stats.get("total_loc", 0), 
-              stats.get("cycle_count", 0), stats.get("dead_count", 0)))
+        """, (repo_path, total_files, total_loc, cycle_count, dead_count))

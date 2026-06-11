@@ -30,6 +30,10 @@ class RepoStats(BaseModel):
     dead_files: List[str]
     cyclic_nodes: List[str]
     language_breakdown: Dict[str, int]
+    most_imported: Optional[str] = None
+    largest_file: Optional[str] = None
+    fan_in: Dict[str, int] = {}
+    fan_out: Dict[str, int] = {}
 
 class GraphResponse(BaseModel):
     nodes: List[Node]
