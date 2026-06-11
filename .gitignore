@@ -1,0 +1,16 @@
+# Security
+.env
+
+# Virtual Environments
+**/venv/
+**/.venv/
+
+# Python Cache
+**/__pycache__/
+**/*.pyc
+
+# Database (This covers backend/cache/repo_viz.db)
+**/*.db
+
+# System files
+**/.DS_Store
