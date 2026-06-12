@@ -24,7 +24,7 @@ def build_graph(repo_root: str) -> GraphResponse:
         G.add_node(fid)
 
     edges = []
-    nodes = [] # Moved up to allow external node appending
+    nodes = [] # Moved up for external nodes
     edge_counter = 0
     in_degree = {fid: 0 for fid in path_to_id.values()}
     fan_out = {}
@@ -43,20 +43,16 @@ def build_graph(repo_root: str) -> GraphResponse:
 
             for p, p_id in path_to_id.items():
                 p_path = Path(p)
-                
-                # Branch 1: Python dot notation
                 if source_ext == '.py':
                     module_path = module_name.replace('.', '/')
                     p_stem = str(p_path.with_suffix(''))
                     if p_stem.endswith(f"/{module_path}") or p_stem == module_path:
                         target_id = p_id
                         break
-                # Branch 2: C/C++ exact filenames
                 elif source_ext in ('.c', '.cpp', '.h', '.hpp'):
                     if p_path.name == module_name:
                         target_id = p_id
                         break
-                # Branch 3: JS/TS relative paths
                 elif source_ext in ('.js', '.ts', '.jsx', '.tsx'):
                     clean_mod = module_name.replace('./', '').replace('../', '')
                     p_stem = str(p_path.with_suffix(''))
@@ -64,11 +60,10 @@ def build_graph(repo_root: str) -> GraphResponse:
                         target_id = p_id
                         break
 
-            # Unresolved Imports become External Nodes 
+            # Unresolved Imports become External Nodes
             if not target_id:
                 ext_name = module_name.split('.')[0] if source_ext == '.py' else module_name.split('/')[0]
                 if not ext_name: continue
-                
                 if ext_name not in external_nodes_map:
                     ext_id = f"ext_{len(external_nodes_map)}"
                     external_nodes_map[ext_name] = ext_id
@@ -80,7 +75,6 @@ def build_graph(repo_root: str) -> GraphResponse:
                     ))
                     G.add_node(ext_id)
                     in_degree[ext_id] = 0
-                    
                 target_id = external_nodes_map[ext_name]
                 edge_type = "external"
 
@@ -92,10 +86,10 @@ def build_graph(repo_root: str) -> GraphResponse:
                 seen_targets.add(target_id)
 
     cyclic_nodes = {node for cycle in nx.simple_cycles(G) for node in cycle}
-    
     total_loc = 0
     lang_counts = {}
     dead_files = []
+    total_funcs = 0 # For avg calculation
 
     for data in folders.values():
         nodes.append(Node(
@@ -115,17 +109,16 @@ def build_graph(repo_root: str) -> GraphResponse:
         
         lang_counts[data['language']] = lang_counts.get(data['language'], 0) + 1
         total_loc += data['loc']
+        funcs = p_data.get('functions', 0)
+        total_funcs += funcs
 
         nodes.append(Node(
             id=fid, label=data['label'], file_path=fp, extension=data['extension'],
             loc=data['loc'], complexity=p_data['complexity'], health_score=health,
             language=data['language'], is_entry=p_data['is_entry'], is_dead=is_dead,
             in_cycle=fid in cyclic_nodes, node_type='file', parent_id=data['parent_id'],
-            fan_in=in_degree.get(fid, 0),
-            fan_out=fan_out.get(fid, 0),
-            # Attach AST Metrics 
-            function_count=p_data.get('functions', 0),
-            class_count=p_data.get('classes', 0)
+            fan_in=in_degree.get(fid, 0), fan_out=fan_out.get(fid, 0),
+            function_count=funcs, class_count=p_data.get('classes', 0)
         ))
 
     most_imported = None
@@ -138,21 +131,32 @@ def build_graph(repo_root: str) -> GraphResponse:
         largest_file_data = max(files.values(), key=lambda d: d['loc'])
         largest_file = largest_file_data['label']
 
-    # Calculate Repository Grade 
     file_nodes = [n for n in nodes if n.node_type == 'file']
-    avg_health = sum(n.health_score for n in file_nodes) / len(file_nodes) if file_nodes else 100
     
+    # Calculate Grade
+    avg_health = sum(n.health_score for n in file_nodes) / len(file_nodes) if file_nodes else 100
     if avg_health >= 90: grade = "A+"
     elif avg_health >= 80: grade = "A"
     elif avg_health >= 70: grade = "B"
     elif avg_health >= 60: grade = "C"
     else: grade = "F"
 
+    # Critical Modules (Top 5 by fan_in)
+    file_nodes.sort(key=lambda x: x.fan_in, reverse=True)
+    critical_modules = [n.label for n in file_nodes[:5] if n.fan_in > 0]
+
+    # Hotspots (Bottom 5 by health_score)
+    file_nodes.sort(key=lambda x: x.health_score)
+    hotspots = [n.label for n in file_nodes[:5] if n.health_score < 100]
+
+    # Avg Function Size
+    avg_func_size = int(total_loc / total_funcs) if total_funcs > 0 else 0
+
     stats = RepoStats(
         total_files=len(files), total_loc=total_loc, total_folders=len(folders),
         dead_files=dead_files, cyclic_nodes=list(cyclic_nodes), language_breakdown=lang_counts,
         most_imported=most_imported, largest_file=largest_file, fan_in=in_degree, fan_out=fan_out,
-        grade=grade
+        grade=grade, critical_modules=critical_modules, hotspots=hotspots, avg_function_size=avg_func_size
     )
 
     return GraphResponse(nodes=nodes, edges=edges, stats=stats)

@@ -1,5 +1,7 @@
 import os
 import difflib
+import networkx as nx
+from collections import defaultdict
 from dotenv import load_dotenv  
 load_dotenv()
 import hashlib
@@ -15,36 +17,32 @@ from cache.db import init_db, get_cached, set_cached, log_scan
 from models import GraphResponse
 
 app = FastAPI(title="RepoViz API")
-# Intentional for local demo purposes; restrict in production environments
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
 init_db()
 
-# Configure the Gemini client
 genai.configure(api_key=os.environ.get("GEMINI_API_KEY", ""))
 ai_model = genai.GenerativeModel('gemini-2.5-flash')
 
-# --- Global Memory Cache ---
 GRAPH_CACHE = {} 
 
-# --- Request Models ---
 class AnalyzeReq(BaseModel):
     repo_path: str
-
 class ExplainReq(BaseModel):
     repo_root: str
     file_path: str
     level: str = "file" 
-
 class AskReq(BaseModel):
     repo_path: str
     query: str
-
 class ImpactReq(BaseModel):
     repo_path: str
     file_path: str
+class PathReq(BaseModel):
+    repo_path: str
+    source_path: str
+    target_path: str
 
-# --- Path Validation Security ---
 def is_safe_path(repo_root: str, target_path: str) -> bool:
     try:
         base = os.path.abspath(repo_root)
@@ -53,7 +51,6 @@ def is_safe_path(repo_root: str, target_path: str) -> bool:
     except ValueError:
         return False
 
-# --- Core Endpoints ---
 @app.get("/health")
 def health_check():
     return {"status": "ok"}
@@ -63,13 +60,9 @@ async def get_graph(req: AnalyzeReq):
     target = Path(req.repo_path).resolve()
     if not target.is_dir():
         raise HTTPException(status_code=400, detail="Directory not found.")
-    
     result = await run_in_threadpool(build_graph, str(target))
     log_scan(str(target), result.stats) 
-    
-    # Store in cache for instant lookups
     GRAPH_CACHE[str(target)] = result 
-    
     return result
 
 @app.post("/api/explain")
@@ -77,14 +70,23 @@ async def explain(req: ExplainReq):
     if not is_safe_path(req.repo_root, req.file_path):
         raise HTTPException(status_code=403, detail="Path traversal blocked. File outside repository.")
 
-    try:
-        content = Path(req.file_path).read_text(encoding='utf-8', errors='ignore')[:6000]
-    except Exception:
-        raise HTTPException(status_code=404, detail="File unreadable.")
+    target_path = Path(req.file_path)
+    content = ""
+
+    # Safe Folder Handling
+    if target_path.is_file():
+        try:
+            content = target_path.read_text(encoding='utf-8', errors='ignore')[:6000]
+        except Exception:
+            raise HTTPException(status_code=404, detail="File unreadable.")
+    elif target_path.is_dir() and req.level == "folder":
+        files = [f.name for f in target_path.iterdir() if f.is_file()][:20]
+        content = f"Directory contents: {', '.join(files)}"
+    else:
+        raise HTTPException(status_code=400, detail="Invalid path or mismatched level.")
 
     cache_key = f"{req.level}:{hashlib.sha256(content.encode()).hexdigest()}"
-    
-    cached_summary, was_cached = get_cached(cache_key)
+    cached_summary, _ = get_cached(cache_key)
     if cached_summary:
         return {"summary": cached_summary, "cached": True}
 
@@ -104,12 +106,62 @@ async def explain(req: ExplainReq):
     set_cached(cache_key, summary)
     return {"summary": summary, "cached": False}
 
-# Wow-Factor Endpoints
+
+@app.post("/api/explain-architecture")
+async def explain_architecture(req: AnalyzeReq):
+    target = str(Path(req.repo_path).resolve())
+    if target not in GRAPH_CACHE:
+        raise HTTPException(status_code=400, detail="Repository not scanned yet.")
+    
+    graph = GRAPH_CACHE[target]
+    cache_key = f"arch:{hashlib.sha256(target.encode()).hexdigest()}"
+    cached_arch, _ = get_cached(cache_key)
+    if cached_arch: return {"explanation": cached_arch, "cached": True}
+
+    prompt = f"""
+    Explain the architecture of this repository in 4 concise sections:
+    1. Frontend (if any)
+    2. Backend (if any)
+    3. Core Modules: {', '.join(graph.stats.critical_modules)}
+    4. Potential Concerns: (Use cycle count {len(graph.stats.cyclic_nodes)} and hotspots: {', '.join(graph.stats.hotspots)})
+    """
+    try:
+        response = await ai_model.generate_content_async(prompt)
+        set_cached(cache_key, response.text)
+        return {"explanation": response.text, "cached": False}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/api/path")
+async def find_path(req: PathReq):
+    target = str(Path(req.repo_path).resolve())
+    if target not in GRAPH_CACHE:
+        raise HTTPException(status_code=400, detail="Repository not scanned yet.")
+        
+    graph = GRAPH_CACHE[target]
+    
+    source_node = next((n for n in graph.nodes if n.file_path == req.source_path), None)
+    target_node = next((n for n in graph.nodes if n.file_path == req.target_path), None)
+    
+    if not source_node or not target_node:
+        raise HTTPException(status_code=404, detail="Source or Target file not found in graph.")
+
+    G = nx.DiGraph()
+    for e in graph.edges: G.add_edge(e.source, e.target)
+
+    try:
+        path = nx.shortest_path(G, source=source_node.id, target=target_node.id)
+        path_labels = [next(n.label for n in graph.nodes if n.id == node_id) for node_id in path]
+        return {"path": path_labels}
+    except nx.NetworkXNoPath:
+        return {"path": [], "message": "No dependency path found."}
+
+
 @app.post("/api/ask")
 async def ask_repository(req: AskReq):
     target = str(Path(req.repo_path).resolve())
     if target not in GRAPH_CACHE:
-        raise HTTPException(status_code=400, detail="Repository not scanned yet. Please run a scan first.")
+        raise HTTPException(status_code=400, detail="Repository not scanned yet.")
 
     graph = GRAPH_CACHE[target]
     query = req.query.lower()
@@ -117,30 +169,33 @@ async def ask_repository(req: AskReq):
     results = []
 
     for node in graph.nodes:
-        if node.node_type != "file":
-            continue
-
+        if node.node_type != "file": continue
         score = 0
-        label_lower = node.label.lower()
-        path_lower = node.file_path.lower()
+        label_lower, path_lower = node.label.lower(), node.file_path.lower()
 
-        if query in label_lower or query in path_lower:
-            score += 100
+        if query in label_lower or query in path_lower: score += 100
         matches = difflib.get_close_matches(query, [label_lower], n=1, cutoff=0.6)
-        if matches:
-            score += 50
+        if matches: score += 50
         for word in words:
-            if len(word) > 3 and (word in label_lower or word in path_lower):
-                score += 10
+            if len(word) > 3 and (word in label_lower or word in path_lower): score += 10
 
-        if score > 0:
-            results.append({"node": node, "score": score})
+        if score > 0: results.append({"node": node, "score": score})
 
     results.sort(key=lambda x: x["score"], reverse=True)
-    return {
-        "query": req.query,
-        "matches": [r["node"] for r in results[:5]]
-    }
+    top_matches = [r["node"] for r in results[:5]]
+    max_score = results[0]["score"] if results else 0
+
+    answer = "No matching files found for your query."
+    if top_matches:
+        context = ", ".join([f"{n.file_path} (Funcs: {n.function_count}, Classes: {n.class_count})" for n in top_matches])
+        prompt = f"User asks: '{req.query}'. Relevant files: {context}. Give a brief 2-sentence explanation."
+        try:
+            response = await ai_model.generate_content_async(prompt)
+            answer = response.text
+        except Exception:
+            answer = "Relevant files found, but AI summary failed."
+
+    return {"answer": answer, "matches": top_matches, "confidence": min(100, max_score)}
 
 @app.post("/api/report")
 async def architecture_report(req: AnalyzeReq):
@@ -148,28 +203,22 @@ async def architecture_report(req: AnalyzeReq):
     if target not in GRAPH_CACHE:
         raise HTTPException(status_code=400, detail="Repository not scanned yet.")
     
+    cache_key = f"report:{hashlib.sha256(target.encode()).hexdigest()}"
+    cached_report, _ = get_cached(cache_key)
+    if cached_report: return {"report": cached_report, "cached": True}
+
     graph = GRAPH_CACHE[target]
-    tree_lines = [f"{node.file_path} (LOC: {node.loc}, Complexity: {node.complexity})" for node in graph.nodes if node.node_type == "file"]
+    tree_lines = [f"{n.file_path} (LOC: {n.loc})" for n in graph.nodes if n.node_type == "file"]
     compact_tree = "\n".join(tree_lines[:150]) 
     
-    prompt = f"""
-    Analyze this repository structure and provide an AI Architecture Report.
-    Format your response in Markdown with exactly these 3 sections:
-    ### 1. Project Overview
-    ### 2. Architecture Layers
-    ### 3. Potential Issues
-    
-    Repository Stats: Total Files: {graph.stats.total_files}, Total LOC: {graph.stats.total_loc}
-    
-    File Tree & Metrics:
-    {compact_tree}
-    """
+    prompt = f"Analyze this repository structure...\nTotal Files: {graph.stats.total_files}\n{compact_tree}"
     
     try:
         response = await ai_model.generate_content_async(prompt)
-        return {"report": response.text}
+        set_cached(cache_key, response.text)
+        return {"report": response.text, "cached": False}
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"AI API Error: {str(e)}")
+        raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/api/impact")
 async def impact_explorer(req: ImpactReq):
@@ -182,15 +231,20 @@ async def impact_explorer(req: ImpactReq):
     if not target_node:
         raise HTTPException(status_code=404, detail="File not found in graph.")
         
+    # O(V+E) BFS Optimization
+    reverse_adj = defaultdict(list)
+    for edge in graph.edges:
+        reverse_adj[edge.target].append(edge.source)
+
     affected_ids = set()
     queue = [target_node.id]
     
     while queue:
         current_id = queue.pop(0)
-        for edge in graph.edges:
-            if edge.target == current_id and edge.source not in affected_ids:
-                affected_ids.add(edge.source)
-                queue.append(edge.source)
+        for source_id in reverse_adj.get(current_id, []):
+            if source_id not in affected_ids:
+                affected_ids.add(source_id)
+                queue.append(source_id)
                 
     affected_files = [n.file_path for n in graph.nodes if n.id in affected_ids]
     return {"target": req.file_path, "impacted_files": affected_files}
@@ -203,7 +257,8 @@ async def architecture_smells(req: AnalyzeReq):
         
     graph = GRAPH_CACHE[target]
     
-    god_files = [n for n in graph.nodes if n.node_type == "file" and n.fan_out > 10]
+    # Upgraded Realistic Thresholds
+    god_files = [n for n in graph.nodes if n.node_type == "file" and n.fan_out > 15]
     large_files = [n for n in graph.nodes if n.node_type == "file" and n.loc > 500]
     isolated_files = [n for n in graph.nodes if n.node_type == "file" and n.is_dead]
     

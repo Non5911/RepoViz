@@ -39,8 +39,11 @@ class RepoStats(BaseModel):
     largest_file: Optional[str] = None
     fan_in: Dict[str, int] = {}
     fan_out: Dict[str, int] = {}
-    # Repository Grade 
+    # Repo Grade & Advanced Analytics
     grade: str = "A"
+    critical_modules: List[str] = []
+    hotspots: List[str] = []
+    avg_function_size: int = 0
 
 class GraphResponse(BaseModel):
     nodes: List[Node]
