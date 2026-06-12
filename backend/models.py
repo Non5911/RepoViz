@@ -43,7 +43,7 @@ class RepoStats(BaseModel):
     grade: str = "A"
     critical_modules: List[str] = []
     hotspots: List[str] = []
-    avg_function_size: int = 0
+    avg_loc_per_func: int = 0 
 
 class GraphResponse(BaseModel):
     nodes: List[Node]

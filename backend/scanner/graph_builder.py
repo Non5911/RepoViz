@@ -24,11 +24,11 @@ def build_graph(repo_root: str) -> GraphResponse:
         G.add_node(fid)
 
     edges = []
-    nodes = [] # Moved up for external nodes
+    nodes = [] 
     edge_counter = 0
     in_degree = {fid: 0 for fid in path_to_id.values()}
     fan_out = {}
-    external_nodes_map = {}
+    has_external = False # Track if we need the global external node
 
     for file_path, parse_data in parsed.items():
         source_id = path_to_id[file_path]
@@ -43,6 +43,7 @@ def build_graph(repo_root: str) -> GraphResponse:
 
             for p, p_id in path_to_id.items():
                 p_path = Path(p)
+                
                 if source_ext == '.py':
                     module_path = module_name.replace('.', '/')
                     p_stem = str(p_path.with_suffix(''))
@@ -60,22 +61,20 @@ def build_graph(repo_root: str) -> GraphResponse:
                         target_id = p_id
                         break
 
-            # Unresolved Imports become External Nodes
+            # Group all unresolved imports into a single "External Libraries" node
             if not target_id:
-                ext_name = module_name.split('.')[0] if source_ext == '.py' else module_name.split('/')[0]
-                if not ext_name: continue
-                if ext_name not in external_nodes_map:
-                    ext_id = f"ext_{len(external_nodes_map)}"
-                    external_nodes_map[ext_name] = ext_id
+                if not has_external:
                     nodes.append(Node(
-                        id=ext_id, label=ext_name, file_path=ext_name, extension="",
+                        id="ext_libs", label="External Libraries", file_path="external", extension="",
                         loc=0, complexity=0, health_score=100, language="external",
                         node_type="external", fan_in=0, fan_out=0,
                         function_count=0, class_count=0
                     ))
-                    G.add_node(ext_id)
-                    in_degree[ext_id] = 0
-                target_id = external_nodes_map[ext_name]
+                    G.add_node("ext_libs")
+                    in_degree["ext_libs"] = 0
+                    has_external = True
+                
+                target_id = "ext_libs"
                 edge_type = "external"
 
             if target_id and source_id != target_id and target_id not in seen_targets:
@@ -86,10 +85,11 @@ def build_graph(repo_root: str) -> GraphResponse:
                 seen_targets.add(target_id)
 
     cyclic_nodes = {node for cycle in nx.simple_cycles(G) for node in cycle}
+    
     total_loc = 0
     lang_counts = {}
     dead_files = []
-    total_funcs = 0 # For avg calculation
+    total_funcs = 0 
 
     for data in folders.values():
         nodes.append(Node(
@@ -117,8 +117,10 @@ def build_graph(repo_root: str) -> GraphResponse:
             loc=data['loc'], complexity=p_data['complexity'], health_score=health,
             language=data['language'], is_entry=p_data['is_entry'], is_dead=is_dead,
             in_cycle=fid in cyclic_nodes, node_type='file', parent_id=data['parent_id'],
-            fan_in=in_degree.get(fid, 0), fan_out=fan_out.get(fid, 0),
-            function_count=funcs, class_count=p_data.get('classes', 0)
+            fan_in=in_degree.get(fid, 0),
+            fan_out=fan_out.get(fid, 0),
+            function_count=funcs,
+            class_count=p_data.get('classes', 0)
         ))
 
     most_imported = None
@@ -133,7 +135,6 @@ def build_graph(repo_root: str) -> GraphResponse:
 
     file_nodes = [n for n in nodes if n.node_type == 'file']
     
-    # Calculate Grade
     avg_health = sum(n.health_score for n in file_nodes) / len(file_nodes) if file_nodes else 100
     if avg_health >= 90: grade = "A+"
     elif avg_health >= 80: grade = "A"
@@ -141,22 +142,33 @@ def build_graph(repo_root: str) -> GraphResponse:
     elif avg_health >= 60: grade = "C"
     else: grade = "F"
 
-    # Critical Modules (Top 5 by fan_in)
-    file_nodes.sort(key=lambda x: x.fan_in, reverse=True)
-    critical_modules = [n.label for n in file_nodes[:5] if n.fan_in > 0]
+    # Calculate true Critical Modules using NetworkX Betweenness Centrality
+    try:
+        betweenness = nx.betweenness_centrality(G)
+    except Exception:
+        betweenness = {}
+        
+    max_fan = max(in_degree.values()) if in_degree else 1
+    for n in file_nodes:
+        n_fan_norm = in_degree.get(n.id, 0) / max_fan
+        n_betw = betweenness.get(n.id, 0.0)
+        # Store temporary criticality score
+        n._criticality = (0.7 * n_fan_norm) + (0.3 * n_betw) 
+
+    file_nodes.sort(key=lambda x: getattr(x, '_criticality', 0), reverse=True)
+    critical_modules = [n.label for n in file_nodes[:5] if in_degree.get(n.id, 0) > 0]
 
     # Hotspots (Bottom 5 by health_score)
     file_nodes.sort(key=lambda x: x.health_score)
     hotspots = [n.label for n in file_nodes[:5] if n.health_score < 100]
 
-    # Avg Function Size
-    avg_func_size = int(total_loc / total_funcs) if total_funcs > 0 else 0
+    avg_loc_per_func = int(total_loc / total_funcs) if total_funcs > 0 else 0
 
     stats = RepoStats(
         total_files=len(files), total_loc=total_loc, total_folders=len(folders),
         dead_files=dead_files, cyclic_nodes=list(cyclic_nodes), language_breakdown=lang_counts,
         most_imported=most_imported, largest_file=largest_file, fan_in=in_degree, fan_out=fan_out,
-        grade=grade, critical_modules=critical_modules, hotspots=hotspots, avg_function_size=avg_func_size
+        grade=grade, critical_modules=critical_modules, hotspots=hotspots, avg_loc_per_func=avg_loc_per_func
     )
 
     return GraphResponse(nodes=nodes, edges=edges, stats=stats)

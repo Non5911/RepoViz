@@ -73,7 +73,6 @@ async def explain(req: ExplainReq):
     target_path = Path(req.file_path)
     content = ""
 
-    # Safe Folder Handling
     if target_path.is_file():
         try:
             content = target_path.read_text(encoding='utf-8', errors='ignore')[:6000]
@@ -105,7 +104,6 @@ async def explain(req: ExplainReq):
     
     set_cached(cache_key, summary)
     return {"summary": summary, "cached": False}
-
 
 @app.post("/api/explain-architecture")
 async def explain_architecture(req: AnalyzeReq):
@@ -156,7 +154,6 @@ async def find_path(req: PathReq):
     except nx.NetworkXNoPath:
         return {"path": [], "message": "No dependency path found."}
 
-
 @app.post("/api/ask")
 async def ask_repository(req: AskReq):
     target = str(Path(req.repo_path).resolve())
@@ -188,7 +185,7 @@ async def ask_repository(req: AskReq):
     answer = "No matching files found for your query."
     if top_matches:
         context = ", ".join([f"{n.file_path} (Funcs: {n.function_count}, Classes: {n.class_count})" for n in top_matches])
-        prompt = f"User asks: '{req.query}'. Relevant files: {context}. Give a brief 2-sentence explanation."
+        prompt = f"User asks: '{req.query}'. Relevant files: {context}. Give a clear, direct answer to the user's question explaining how these files handle it."
         try:
             response = await ai_model.generate_content_async(prompt)
             answer = response.text
@@ -211,7 +208,23 @@ async def architecture_report(req: AnalyzeReq):
     tree_lines = [f"{n.file_path} (LOC: {n.loc})" for n in graph.nodes if n.node_type == "file"]
     compact_tree = "\n".join(tree_lines[:150]) 
     
-    prompt = f"Analyze this repository structure...\nTotal Files: {graph.stats.total_files}\n{compact_tree}"
+    prompt = f"""
+    Analyze this repository structure and provide a comprehensive AI Architecture Report.
+    Format your response in Markdown with EXACTLY these 6 sections:
+    
+    1. Repository Purpose
+    2. Architecture Layers
+    3. Key Modules
+    4. Critical Dependencies
+    5. Technical Debt
+    6. Refactoring Opportunities
+    
+    Stats: Total Files: {graph.stats.total_files}, Grade: {graph.stats.grade}
+    Critical Modules: {', '.join(graph.stats.critical_modules)}
+    
+    File Tree:
+    {compact_tree}
+    """
     
     try:
         response = await ai_model.generate_content_async(prompt)
@@ -231,23 +244,30 @@ async def impact_explorer(req: ImpactReq):
     if not target_node:
         raise HTTPException(status_code=404, detail="File not found in graph.")
         
-    # O(V+E) BFS Optimization
     reverse_adj = defaultdict(list)
     for edge in graph.edges:
         reverse_adj[edge.target].append(edge.source)
 
-    affected_ids = set()
-    queue = [target_node.id]
+    affected_nodes = []
+    visited = {target_node.id}
+    queue = [(target_node.id, 0)]
     
     while queue:
-        current_id = queue.pop(0)
+        current_id, dist = queue.pop(0)
         for source_id in reverse_adj.get(current_id, []):
-            if source_id not in affected_ids:
-                affected_ids.add(source_id)
-                queue.append(source_id)
+            if source_id not in visited:
+                visited.add(source_id)
+                queue.append((source_id, dist + 1))
                 
-    affected_files = [n.file_path for n in graph.nodes if n.id in affected_ids]
-    return {"target": req.file_path, "impacted_files": affected_files}
+                src_node = next((n for n in graph.nodes if n.id == source_id), None)
+                if src_node:
+                    affected_nodes.append({
+                        "label": src_node.label,
+                        "distance": dist + 1,
+                        "health_score": src_node.health_score
+                    })
+                
+    return {"target": req.file_path, "impacted_files": affected_nodes}
 
 @app.post("/api/smells")
 async def architecture_smells(req: AnalyzeReq):
@@ -257,14 +277,15 @@ async def architecture_smells(req: AnalyzeReq):
         
     graph = GRAPH_CACHE[target]
     
-    # Upgraded Realistic Thresholds
     god_files = [n for n in graph.nodes if n.node_type == "file" and n.fan_out > 15]
     large_files = [n for n in graph.nodes if n.node_type == "file" and n.loc > 500]
     isolated_files = [n for n in graph.nodes if n.node_type == "file" and n.is_dead]
+    complex_files = [n for n in graph.nodes if n.node_type == "file" and n.complexity > 20]
     
     return {
         "god_files": god_files,
         "large_files": large_files,
         "isolated_files": isolated_files,
+        "complex_files": complex_files,
         "cyclic_nodes": graph.stats.cyclic_nodes
     }
