@@ -11,7 +11,7 @@ import {
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import * as dagre from 'dagre';
-import { analyzeRepo, explainFile } from '../../services/api';
+import { analyzeRepo, explainFile, askRepo } from '../../services/api'; // <-- IMPORTED askRepo
 import FileNode from './FileNode';
 
 const getLayoutedElements = (nodes: any[], edges: any[], direction = 'TB') => {
@@ -57,6 +57,12 @@ export default function GraphCanvas() {
   // AI Explanation States
   const [explanation, setExplanation] = useState<string | null>(null);
   const [isExplaining, setIsExplaining] = useState(false);
+
+  // --- NEW: Phase 4 Chat States ---
+  const [isChatOpen, setIsChatOpen] = useState(false);
+  const [chatQuery, setChatQuery] = useState('');
+  const [chatHistory, setChatHistory] = useState<{role: 'user'|'ai', text: string}[]>([]);
+  const [isAsking, setIsAsking] = useState(false);
 
   const nodeTypes = useMemo(() => ({ fileNode: FileNode }), []);
 
@@ -115,7 +121,6 @@ export default function GraphCanvas() {
       const isFolder = selectedNode.data.node_type === 'folder' || selectedNode.data.language?.toUpperCase() === 'FOLDER';
       const level = isFolder ? 'folder' : 'file';
       
-      // FIX 1: Passed selectedNode.data.file_path instead of the generic ID
       const data = await explainFile(repoPath, selectedNode.data.file_path, level);
       setExplanation(data.summary);
     } catch (error) {
@@ -123,6 +128,26 @@ export default function GraphCanvas() {
       setExplanation("Failed to fetch explanation. Check terminal for Python errors.");
     } finally {
       setIsExplaining(false);
+    }
+  };
+
+  // --- NEW: Phase 4 Chat Function ---
+  const handleAskSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!chatQuery.trim() || !repoPath) return;
+
+    const userMessage = chatQuery;
+    setChatHistory(prev => [...prev, { role: 'user', text: userMessage }]);
+    setChatQuery('');
+    setIsAsking(true);
+
+    try {
+      const response = await askRepo(repoPath, userMessage);
+      setChatHistory(prev => [...prev, { role: 'ai', text: response.answer }]);
+    } catch (error) {
+      setChatHistory(prev => [...prev, { role: 'ai', text: 'Error connecting to AI. Please try again.' }]);
+    } finally {
+      setIsAsking(false);
     }
   };
 
@@ -141,6 +166,7 @@ export default function GraphCanvas() {
   return (
     <div style={{ width: '100vw', height: '100vh', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
       
+      {/* Top Navbar */}
       <div style={{ height: '80px', background: '#1e293b', display: 'flex', alignItems: 'center', padding: '0 20px', gap: '15px', zIndex: 1000, borderBottom: '1px solid #334155' }}>
         <input 
           type="text" 
@@ -165,6 +191,24 @@ export default function GraphCanvas() {
           placeholder="Search files..."
           style={{ width: '250px', padding: '10px', borderRadius: '4px', border: '1px solid #475569', background: '#0f172a', color: 'white' }}
         />
+
+        {/* --- NEW: Chat Toggle Button --- */}
+        <button 
+          onClick={() => setIsChatOpen(!isChatOpen)}
+          style={{ 
+            marginLeft: 'auto', 
+            padding: '10px 20px', 
+            cursor: 'pointer', 
+            background: isChatOpen ? '#4c1d95' : 'transparent', 
+            color: '#a78bfa', 
+            border: '1px solid #a78bfa', 
+            borderRadius: '4px', 
+            fontWeight: 'bold',
+            transition: 'all 0.2s'
+          }}
+        >
+          💬 Ask AI
+        </button>
       </div>
 
       <div style={{ flexGrow: 1, position: 'relative', display: 'flex', background: '#0f172a' }}>
@@ -187,6 +231,81 @@ export default function GraphCanvas() {
           </ReactFlow>
         </div>
 
+        {/* --- NEW: Floating Chat Window --- */}
+        {isChatOpen && (
+          <div style={{
+            position: 'absolute', 
+            bottom: '20px', 
+            right: selectedNode ? '370px' : '20px', // Dynamically moves so it doesn't overlap the sidebar!
+            width: '400px', 
+            height: '500px', 
+            background: '#1e293b', 
+            borderRadius: '12px', 
+            boxShadow: '0 10px 25px rgba(0,0,0,0.5)', 
+            display: 'flex', 
+            flexDirection: 'column', 
+            zIndex: 50, 
+            border: '1px solid #334155', 
+            overflow: 'hidden',
+            transition: 'right 0.3s ease'
+          }}>
+            <div style={{ padding: '15px', background: '#0f172a', borderBottom: '1px solid #334155', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <h3 style={{ margin: 0, color: '#e2e8f0', fontSize: '16px' }}>💬 Chat with Repo</h3>
+              <button onClick={() => setIsChatOpen(false)} style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: '16px' }}>✕</button>
+            </div>
+            
+            <div style={{ flexGrow: 1, padding: '15px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              {chatHistory.length === 0 ? (
+                <div style={{ color: '#64748b', textAlign: 'center', marginTop: '20px', fontSize: '14px', lineHeight: '1.5' }}>
+                  Ask a question about your architecture!<br/><br/>
+                  <span style={{ color: '#94a3b8', fontStyle: 'italic' }}>"Where is the database connection handled?"</span><br/>
+                  <span style={{ color: '#94a3b8', fontStyle: 'italic' }}>"How does the scanner parse files?"</span>
+                </div>
+              ) : (
+                chatHistory.map((msg, i) => (
+                  <div key={i} style={{ 
+                    alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start', 
+                    background: msg.role === 'user' ? '#3b82f6' : '#334155', 
+                    color: '#fff', 
+                    padding: '10px 14px', 
+                    borderRadius: '8px', 
+                    maxWidth: '85%', 
+                    fontSize: '14px', 
+                    lineHeight: '1.5',
+                    wordBreak: 'break-word'
+                  }}>
+                    {msg.text}
+                  </div>
+                ))
+              )}
+              {isAsking && (
+                <div style={{ alignSelf: 'flex-start', background: '#334155', color: '#a78bfa', padding: '10px 14px', borderRadius: '8px', fontSize: '14px' }}>
+                  AI is thinking...
+                </div>
+              )}
+            </div>
+
+            <form onSubmit={handleAskSubmit} style={{ padding: '15px', borderTop: '1px solid #334155', background: '#0f172a', display: 'flex', gap: '10px' }}>
+              <input 
+                type="text" 
+                value={chatQuery} 
+                onChange={(e) => setChatQuery(e.target.value)} 
+                placeholder="Ask anything..." 
+                disabled={isAsking || !repoPath}
+                style={{ flexGrow: 1, padding: '10px', borderRadius: '4px', border: '1px solid #475569', background: '#1e293b', color: 'white' }}
+              />
+              <button 
+                type="submit" 
+                disabled={isAsking || !repoPath} 
+                style={{ padding: '10px 15px', background: '#8b5cf6', color: 'white', border: 'none', borderRadius: '4px', cursor: isAsking ? 'not-allowed' : 'pointer', fontWeight: 'bold' }}
+              >
+                Send
+              </button>
+            </form>
+          </div>
+        )}
+
+        {/* Existing Details Sidebar */}
         {selectedNode && (
           <div style={{
             width: '350px',
@@ -223,7 +342,6 @@ export default function GraphCanvas() {
             <div>
               <label style={{ color: '#94a3b8', fontSize: '12px', textTransform: 'uppercase' }}>Absolute Path</label>
               <div style={{ fontSize: '14px', background: '#0f172a', padding: '10px', borderRadius: '4px', wordBreak: 'break-all', fontFamily: 'monospace', marginTop: '5px' }}>
-                {/* FIX 2: Rendering the real file_path instead of the generic ID */}
                 {selectedNode.data.file_path} 
               </div>
             </div>

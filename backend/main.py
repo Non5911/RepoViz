@@ -1,4 +1,5 @@
 import os
+import re # Imported regex to clean chat queries
 import difflib
 import networkx as nx
 from collections import defaultdict
@@ -17,8 +18,7 @@ from cache.db import init_db, get_cached, set_cached, log_scan
 from models import GraphResponse
 
 app = FastAPI(title="RepoViz API")
-app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
-
+app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 init_db()
 
 genai.configure(api_key=os.environ.get("GEMINI_API_KEY", ""))
@@ -90,11 +90,11 @@ async def explain(req: ExplainReq):
         return {"summary": cached_summary, "cached": True}
 
     if req.level == "refactor":
-        prompt = f"This file has poor architecture. Suggest 3 specific, actionable refactors naming the functions to extract:\n\n```\n{content}\n```"
+        prompt = f"This file has poor architecture. Suggest 3 specific, actionable refactors naming the functions to extract:\n\n\n{content}\n"
     elif req.level == "folder":
         prompt = f"Based on these file names and snippets, summarize the purpose of this directory in 2 sentences:\n\n{content}"
     else:
-        prompt = f"Explain what this code does in 3 simple sentences:\n\n```\n{content}\n```"
+        prompt = f"Explain what this code does in 3 simple sentences:\n\n\n{content}\n"
 
     try:
         response = await ai_model.generate_content_async(prompt)
@@ -162,7 +162,10 @@ async def ask_repository(req: AskReq):
 
     graph = GRAPH_CACHE[target]
     query = req.query.lower()
-    words = query.split()
+    
+    # Clean the punctuation out of the query for the search algorithm
+    clean_query = re.sub(r'[^\w\s\.]', '', query)
+    words = clean_query.split()
     results = []
 
     for node in graph.nodes:
@@ -170,8 +173,9 @@ async def ask_repository(req: AskReq):
         score = 0
         label_lower, path_lower = node.label.lower(), node.file_path.lower()
 
-        if query in label_lower or query in path_lower: score += 100
-        matches = difflib.get_close_matches(query, [label_lower], n=1, cutoff=0.6)
+        # Using the clean_query for matching
+        if clean_query in label_lower or clean_query in path_lower: score += 100
+        matches = difflib.get_close_matches(clean_query, [label_lower], n=1, cutoff=0.6)
         if matches: score += 50
         for word in words:
             if len(word) > 3 and (word in label_lower or word in path_lower): score += 10
