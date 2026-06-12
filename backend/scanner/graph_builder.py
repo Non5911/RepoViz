@@ -24,40 +24,39 @@ def build_graph(repo_root: str) -> GraphResponse:
         G.add_node(fid)
 
     edges = []
+    nodes = [] # Moved up to allow external node appending
     edge_counter = 0
     in_degree = {fid: 0 for fid in path_to_id.values()}
     fan_out = {}
+    external_nodes_map = {}
 
     for file_path, parse_data in parsed.items():
         source_id = path_to_id[file_path]
         source_ext = Path(file_path).suffix.lower()
         fan_out[source_id] = len(parse_data['imports'])
-        
-        # Track seen targets to prevent cosmetic duplicate edges
         seen_targets = set()
 
         for imp in parse_data['imports']:
             module_name = imp['module']
             target_id = None
+            edge_type = "internal"
 
             for p, p_id in path_to_id.items():
                 p_path = Path(p)
                 
-                # Branch 1: Python uses dot notation
+                # Branch 1: Python dot notation
                 if source_ext == '.py':
                     module_path = module_name.replace('.', '/')
                     p_stem = str(p_path.with_suffix(''))
                     if p_stem.endswith(f"/{module_path}") or p_stem == module_path:
                         target_id = p_id
                         break
-                
-                # Branch 2: C/C++ uses exact filenames with extensions
+                # Branch 2: C/C++ exact filenames
                 elif source_ext in ('.c', '.cpp', '.h', '.hpp'):
                     if p_path.name == module_name:
                         target_id = p_id
                         break
-                
-                # Branch 3: JS/TS uses relative paths
+                # Branch 3: JS/TS relative paths
                 elif source_ext in ('.js', '.ts', '.jsx', '.tsx'):
                     clean_mod = module_name.replace('./', '').replace('../', '')
                     p_stem = str(p_path.with_suffix(''))
@@ -65,16 +64,35 @@ def build_graph(repo_root: str) -> GraphResponse:
                         target_id = p_id
                         break
 
+            # Unresolved Imports become External Nodes 
+            if not target_id:
+                ext_name = module_name.split('.')[0] if source_ext == '.py' else module_name.split('/')[0]
+                if not ext_name: continue
+                
+                if ext_name not in external_nodes_map:
+                    ext_id = f"ext_{len(external_nodes_map)}"
+                    external_nodes_map[ext_name] = ext_id
+                    nodes.append(Node(
+                        id=ext_id, label=ext_name, file_path=ext_name, extension="",
+                        loc=0, complexity=0, health_score=100, language="external",
+                        node_type="external", fan_in=0, fan_out=0,
+                        function_count=0, class_count=0
+                    ))
+                    G.add_node(ext_id)
+                    in_degree[ext_id] = 0
+                    
+                target_id = external_nodes_map[ext_name]
+                edge_type = "external"
+
             if target_id and source_id != target_id and target_id not in seen_targets:
                 edge_counter += 1
-                edges.append(Edge(id=f"e{edge_counter}", source=source_id, target=target_id))
+                edges.append(Edge(id=f"e{edge_counter}", source=source_id, target=target_id, edge_type=edge_type))
                 G.add_edge(source_id, target_id)
-                in_degree[target_id] += 1
+                in_degree[target_id] = in_degree.get(target_id, 0) + 1
                 seen_targets.add(target_id)
 
     cyclic_nodes = {node for cycle in nx.simple_cycles(G) for node in cycle}
     
-    nodes = []
     total_loc = 0
     lang_counts = {}
     dead_files = []
@@ -83,7 +101,8 @@ def build_graph(repo_root: str) -> GraphResponse:
         nodes.append(Node(
             id=data['id'], label=data['label'], file_path=data['file_path'], extension='',
             loc=0, complexity=0, health_score=100, language='folder', node_type='folder',
-            parent_id=data['parent_id'], child_count=data['child_count']
+            parent_id=data['parent_id'], child_count=data['child_count'],
+            function_count=0, class_count=0
         ))
 
     for fp, data in files.items():
@@ -102,12 +121,13 @@ def build_graph(repo_root: str) -> GraphResponse:
             loc=data['loc'], complexity=p_data['complexity'], health_score=health,
             language=data['language'], is_entry=p_data['is_entry'], is_dead=is_dead,
             in_cycle=fid in cyclic_nodes, node_type='file', parent_id=data['parent_id'],
-            # Attach metrics to the node 
             fan_in=in_degree.get(fid, 0),
-            fan_out=fan_out.get(fid, 0)
+            fan_out=fan_out.get(fid, 0),
+            # Attach AST Metrics 
+            function_count=p_data.get('functions', 0),
+            class_count=p_data.get('classes', 0)
         ))
 
-    # --- Compute Missing Stats ---
     most_imported = None
     if in_degree and max(in_degree.values()) > 0:
         most_imported_id = max(in_degree, key=in_degree.get)
@@ -118,10 +138,21 @@ def build_graph(repo_root: str) -> GraphResponse:
         largest_file_data = max(files.values(), key=lambda d: d['loc'])
         largest_file = largest_file_data['label']
 
+    # Calculate Repository Grade 
+    file_nodes = [n for n in nodes if n.node_type == 'file']
+    avg_health = sum(n.health_score for n in file_nodes) / len(file_nodes) if file_nodes else 100
+    
+    if avg_health >= 90: grade = "A+"
+    elif avg_health >= 80: grade = "A"
+    elif avg_health >= 70: grade = "B"
+    elif avg_health >= 60: grade = "C"
+    else: grade = "F"
+
     stats = RepoStats(
         total_files=len(files), total_loc=total_loc, total_folders=len(folders),
         dead_files=dead_files, cyclic_nodes=list(cyclic_nodes), language_breakdown=lang_counts,
-        most_imported=most_imported, largest_file=largest_file, fan_in=in_degree, fan_out=fan_out
+        most_imported=most_imported, largest_file=largest_file, fan_in=in_degree, fan_out=fan_out,
+        grade=grade
     )
 
     return GraphResponse(nodes=nodes, edges=edges, stats=stats)

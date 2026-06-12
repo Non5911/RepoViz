@@ -19,21 +19,28 @@ def parse_file(file_path: str, repo_root: str) -> dict:
     try:
         content = fp.read_text(encoding='utf-8', errors='ignore')
     except Exception:
-        return {'imports': [], 'complexity': 1, 'is_entry': False}
+        # Return 0 for functions and classes if unreadable
+        return {'imports': [], 'complexity': 1, 'is_entry': False, 'functions': 0, 'classes': 0}
 
-    imports, complexity = [], 1
+    # Initialize the new counters alongside imports and complexity
+    imports, complexity, funcs, classes = [], 1, 0, 0
 
     if ext == '.py':
         try:
             tree = ast.parse(content)
             for node in ast.walk(tree):
-                if isinstance(node, ast.Import):
+                # Count Python functions and classes using AST
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    funcs += 1
+                elif isinstance(node, ast.ClassDef):
+                    classes += 1
+                
+                elif isinstance(node, ast.Import):
                     imports.extend([{'module': n.name} for n in node.names])
                 
                 elif isinstance(node, ast.ImportFrom):
                     module = node.module
                     if node.level > 0:
-                        # FIX: Reconstruct the full path for relative imports using the repo root
                         try:
                             rel_dir = fp.parent.resolve().relative_to(Path(repo_root).resolve())
                             parts = list(rel_dir.parts)
@@ -44,7 +51,6 @@ def parse_file(file_path: str, repo_root: str) -> dict:
                             if module:
                                 resolved = f"{base}.{module}" if base else module
                                 imports.append({'module': resolved})
-                                # Also track the imported names in case they are actually files
                                 for n in node.names:
                                     imports.append({'module': f"{resolved}.{n.name}"})
                             else:
@@ -56,7 +62,6 @@ def parse_file(file_path: str, repo_root: str) -> dict:
                     
                     elif module:
                         imports.append({'module': module})
-                        # Track names for absolute from-imports too
                         for n in node.names:
                             imports.append({'module': f"{module}.{n.name}"})
                             
@@ -70,13 +75,22 @@ def parse_file(file_path: str, repo_root: str) -> dict:
         for p in patterns:
             imports.extend([{'module': m.group(1)} for m in re.finditer(p, content)])
         complexity = _js_ts_complexity(content)
+        # Count JS/TS functions and classes using Regex 
+        funcs = len(re.findall(r'\bfunction\s+\w+|=>', content))
+        classes = len(re.findall(r'\bclass\s+\w+', content))
         
     elif ext in ('.c', '.cpp', '.h', '.hpp'):
         imports = [{'module': m.group(1)} for m in re.finditer(r'#include\s+"([^"]+)"', content)]
         complexity = _c_cpp_complexity(content)
+        # Count C/C++ functions and classes using Regex 
+        funcs = len(re.findall(r'\b\w+\s+\w+\s*\([^)]*\)\s*\{', content))
+        classes = len(re.findall(r'\bclass\s+\w+', content))
 
     return {
         'imports': imports,
         'complexity': complexity,
-        'is_entry': fp.name in ENTRY_FILES
+        'is_entry': fp.name in ENTRY_FILES,
+        # Return the newly calculated metrics 
+        'functions': funcs,
+        'classes': classes
     }

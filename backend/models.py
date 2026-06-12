@@ -16,9 +16,11 @@ class Node(BaseModel):
     node_type: str = "file"
     parent_id: Optional[str] = None
     child_count: Optional[int] = None
-    # Node-level metrics 
     fan_in: int = 0
     fan_out: int = 0
+    # AST Counters 
+    function_count: int = 0
+    class_count: int = 0
 
 class Edge(BaseModel):
     id: str
@@ -37,6 +39,8 @@ class RepoStats(BaseModel):
     largest_file: Optional[str] = None
     fan_in: Dict[str, int] = {}
     fan_out: Dict[str, int] = {}
+    # Repository Grade 
+    grade: str = "A"
 
 class GraphResponse(BaseModel):
     nodes: List[Node]
