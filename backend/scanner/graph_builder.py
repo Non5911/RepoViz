@@ -101,7 +101,10 @@ def build_graph(repo_root: str) -> GraphResponse:
             id=fid, label=data['label'], file_path=fp, extension=data['extension'],
             loc=data['loc'], complexity=p_data['complexity'], health_score=health,
             language=data['language'], is_entry=p_data['is_entry'], is_dead=is_dead,
-            in_cycle=fid in cyclic_nodes, node_type='file', parent_id=data['parent_id']
+            in_cycle=fid in cyclic_nodes, node_type='file', parent_id=data['parent_id'],
+            # Attach metrics to the node 
+            fan_in=in_degree.get(fid, 0),
+            fan_out=fan_out.get(fid, 0)
         ))
 
     # --- Compute Missing Stats ---

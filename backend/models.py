@@ -16,6 +16,9 @@ class Node(BaseModel):
     node_type: str = "file"
     parent_id: Optional[str] = None
     child_count: Optional[int] = None
+    # Node-level metrics 
+    fan_in: int = 0
+    fan_out: int = 0
 
 class Edge(BaseModel):
     id: str
@@ -39,3 +42,9 @@ class GraphResponse(BaseModel):
     nodes: List[Node]
     edges: List[Edge]
     stats: RepoStats
+
+# Add repo_root to the request 
+class ExplainReq(BaseModel):
+    repo_root: str 
+    file_path: str
+    level: str = "brief"

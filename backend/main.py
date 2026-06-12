@@ -14,6 +14,8 @@ from cache.db import init_db, get_cached, set_cached, log_scan
 from models import GraphResponse
 
 app = FastAPI(title="RepoViz API")
+
+# Intentional for local demo purposes; restrict in production environments
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
 init_db()
@@ -26,8 +28,19 @@ class AnalyzeReq(BaseModel):
     repo_path: str
 
 class ExplainReq(BaseModel):
+    repo_root: str  # Added for path validation
     file_path: str
     level: str = "file" 
+
+# --- Path Validation Security ---
+def is_safe_path(repo_root: str, target_path: str) -> bool:
+    """Ensures the target path does not escape the repository root."""
+    try:
+        base = os.path.abspath(repo_root)
+        target = os.path.abspath(target_path)
+        return os.path.commonpath([base, target]) == base
+    except ValueError:
+        return False
 
 @app.get("/health")
 def health_check():
@@ -49,6 +62,10 @@ async def get_graph(req: AnalyzeReq):
 
 @app.post("/api/explain")
 async def explain(req: ExplainReq):
+    # Block path traversal attacks immediately
+    if not is_safe_path(req.repo_root, req.file_path):
+        raise HTTPException(status_code=403, detail="Path traversal blocked. File outside repository.")
+
     try:
         content = Path(req.file_path).read_text(encoding='utf-8', errors='ignore')[:6000]
     except Exception:
