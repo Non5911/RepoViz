@@ -1,7 +1,8 @@
 fastapi
-uvicorn[standard]
-pydantic
+uvicorn
+networkx
 google-generativeai
 python-dotenv
-networkx
-radon
+pydantic
+pytest
+httpx
