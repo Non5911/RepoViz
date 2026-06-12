@@ -42,9 +42,3 @@ class GraphResponse(BaseModel):
     nodes: List[Node]
     edges: List[Edge]
     stats: RepoStats
-
-# Add repo_root to the request 
-class ExplainReq(BaseModel):
-    repo_root: str 
-    file_path: str
-    level: str = "brief"
