@@ -1,16 +1,21 @@
+# Frontend
+node_modules/
+dist/
+
+# Python / Backend
+__pycache__/
+*.pyc
+.venv/
+venv/
+env/
+.pytest_cache/
+
 # Security
 .env
 
-# Virtual Environments
-**/venv/
-**/.venv/
+# Database
+*.db
+*.sqlite3
 
-# Python Cache
-**/__pycache__/
-**/*.pyc
-
-# Database (This covers backend/cache/repo_viz.db)
-**/*.db
-
-# System files
-**/.DS_Store
+# System Files
+.DS_Store

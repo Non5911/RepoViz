@@ -23,3 +23,21 @@ export const askRepo = async (repoPath: string, query: string) => {
   });
   return response.data;
 };
+
+export const getArchitectureReport = async (repoPath: string) => {
+  const response = await axios.post(`${API_URL}/report`, { repo_path: repoPath });
+  return response.data;
+};
+
+export const getSmells = async (repoPath: string) => {
+  const response = await axios.post(`${API_URL}/smells`, { repo_path: repoPath });
+  return response.data;
+};
+
+export const getImpact = async (repoPath: string, filePath: string) => {
+  const response = await axios.post(`${API_URL}/impact`, { 
+    repo_path: repoPath,
+    file_path: filePath 
+  });
+  return response.data;
+};
