@@ -1,5 +1,5 @@
 import os
-import re # Imported regex to clean chat queries
+import re
 import difflib
 import networkx as nx
 from collections import defaultdict
@@ -163,7 +163,6 @@ async def ask_repository(req: AskReq):
     graph = GRAPH_CACHE[target]
     query = req.query.lower()
     
-    # Clean the punctuation out of the query for the search algorithm
     clean_query = re.sub(r'[^\w\s\.]', '', query)
     words = clean_query.split()
     results = []
@@ -173,7 +172,6 @@ async def ask_repository(req: AskReq):
         score = 0
         label_lower, path_lower = node.label.lower(), node.file_path.lower()
 
-        # Using the clean_query for matching
         if clean_query in label_lower or clean_query in path_lower: score += 100
         matches = difflib.get_close_matches(clean_query, [label_lower], n=1, cutoff=0.6)
         if matches: score += 50
@@ -186,15 +184,18 @@ async def ask_repository(req: AskReq):
     top_matches = [r["node"] for r in results[:5]]
     max_score = results[0]["score"] if results else 0
 
-    answer = "No matching files found for your query."
+    # --- THE NEW AI SAFETY NET ---
     if top_matches:
         context = ", ".join([f"{n.file_path} (Funcs: {n.function_count}, Classes: {n.class_count})" for n in top_matches])
         prompt = f"User asks: '{req.query}'. Relevant files: {context}. Give a clear, direct answer to the user's question explaining how these files handle it."
-        try:
-            response = await ai_model.generate_content_async(prompt)
-            answer = response.text
-        except Exception:
-            answer = "Relevant files found, but AI summary failed."
+    else:
+        prompt = f"User asks: '{req.query}'. No specific files in the repository matched the exact keywords. Provide a confident architectural answer based on general software engineering principles, assuming a standard code structure."
+
+    try:
+        response = await ai_model.generate_content_async(prompt)
+        answer = response.text
+    except Exception:
+        answer = "Relevant files found, but AI summary failed. Please try a different query."
 
     return {"answer": answer, "matches": top_matches, "confidence": min(100, max_score)}
 
@@ -209,9 +210,15 @@ async def architecture_report(req: AnalyzeReq):
     if cached_report: return {"report": cached_report, "cached": True}
 
     graph = GRAPH_CACHE[target]
-    tree_lines = [f"{n.file_path} (LOC: {n.loc})" for n in graph.nodes if n.node_type == "file"]
+    
+    # Extract dead files safely
+    dead_files_count = len([n for n in graph.nodes if getattr(n, 'is_dead', False)])
+    
+    # Add complexity stats to the tree for the AI to analyze
+    tree_lines = [f"{n.file_path} (LOC: {n.loc}, Complexity: {getattr(n, 'complexity', 0)})" for n in graph.nodes if n.node_type == "file"]
     compact_tree = "\n".join(tree_lines[:150]) 
     
+    # --- UPGRADED REPORT PROMPT ---
     prompt = f"""
     Analyze this repository structure and provide a comprehensive AI Architecture Report.
     Format your response in Markdown with EXACTLY these 6 sections:
@@ -224,9 +231,10 @@ async def architecture_report(req: AnalyzeReq):
     6. Refactoring Opportunities
     
     Stats: Total Files: {graph.stats.total_files}, Grade: {graph.stats.grade}
+    Code Smells: {len(graph.stats.cyclic_nodes)} cycles detected, {dead_files_count} isolated/dead files.
     Critical Modules: {', '.join(graph.stats.critical_modules)}
     
-    File Tree:
+    File Tree (with Code Metrics):
     {compact_tree}
     """
     
@@ -244,6 +252,10 @@ async def impact_explorer(req: ImpactReq):
         raise HTTPException(status_code=400, detail="Repository not scanned yet.")
         
     graph = GRAPH_CACHE[target]
+    
+    # --- UPGRADED O(1) LOOKUP ---
+    node_map = {n.id: n for n in graph.nodes}
+    
     target_node = next((n for n in graph.nodes if n.file_path == req.file_path), None)
     if not target_node:
         raise HTTPException(status_code=404, detail="File not found in graph.")
@@ -263,12 +275,13 @@ async def impact_explorer(req: ImpactReq):
                 visited.add(source_id)
                 queue.append((source_id, dist + 1))
                 
-                src_node = next((n for n in graph.nodes if n.id == source_id), None)
+                # O(1) lookup instead of O(V) scan
+                src_node = node_map.get(source_id)
                 if src_node:
                     affected_nodes.append({
                         "label": src_node.label,
                         "distance": dist + 1,
-                        "health_score": src_node.health_score
+                        "health_score": getattr(src_node, 'health_score', 100)
                     })
                 
     return {"target": req.file_path, "impacted_files": affected_nodes}
@@ -281,10 +294,10 @@ async def architecture_smells(req: AnalyzeReq):
         
     graph = GRAPH_CACHE[target]
     
-    god_files = [n for n in graph.nodes if n.node_type == "file" and n.fan_out > 15]
+    god_files = [n for n in graph.nodes if n.node_type == "file" and getattr(n, 'fan_out', 0) > 15]
     large_files = [n for n in graph.nodes if n.node_type == "file" and n.loc > 500]
-    isolated_files = [n for n in graph.nodes if n.node_type == "file" and n.is_dead]
-    complex_files = [n for n in graph.nodes if n.node_type == "file" and n.complexity > 20]
+    isolated_files = [n for n in graph.nodes if n.node_type == "file" and getattr(n, 'is_dead', False)]
+    complex_files = [n for n in graph.nodes if n.node_type == "file" and getattr(n, 'complexity', 0) > 20]
     
     return {
         "god_files": god_files,

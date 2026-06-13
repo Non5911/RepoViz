@@ -96,7 +96,6 @@ export default function GraphCanvas() {
       const data = await analyzeRepo(repoPath);
       
       const rfNodes = data.nodes.map((n: any) => {
-        // --- NEW: Calculate Node Health Color ---
         let healthColor = '#3b82f6'; // Default Blue
         if (n.node_type !== 'folder') {
           if (n.complexity > 20) healthColor = '#ef4444'; // Red (Danger)
@@ -107,7 +106,7 @@ export default function GraphCanvas() {
         return {
           id: n.id,
           type: 'fileNode',
-          data: { ...n, healthColor }, // Inject color into node data
+          data: { ...n, healthColor }, 
           position: { x: 0, y: 0 },
         };
       });
@@ -254,31 +253,49 @@ export default function GraphCanvas() {
             <Background color="#334155" /> <Controls style={{ background: '#1e293b', fill: 'white' }} /> <MiniMap style={{ background: '#1e293b' }} nodeColor="#3b82f6" maskColor="rgba(15, 23, 42, 0.8)" />
           </ReactFlow>
 
-          {/* --- NEW: Floating HUD Dashboard --- */}
-          {nodes.length > 0 && (
-            <div style={{ position: 'absolute', top: '20px', left: '20px', background: 'rgba(15, 23, 42, 0.9)', padding: '15px', borderRadius: '8px', border: '1px solid #334155', zIndex: 10, backdropFilter: 'blur(4px)', color: '#f8fafc', boxShadow: '0 10px 15px -3px rgba(0, 0, 0, 0.5)' }}>
-              <h3 style={{ margin: '0 0 10px 0', fontSize: '14px', color: '#3b82f6', textTransform: 'uppercase' }}>📊 Repository Overview</h3>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '15px', fontSize: '13px' }}>
-                <div>
-                  <div style={{ color: '#94a3b8' }}>Total Files</div>
-                  <div style={{ fontSize: '18px', fontWeight: 'bold' }}>{nodes.filter((n:any) => n.data.node_type !== 'folder').length}</div>
+          {/* --- UPGRADED: Floating HUD Dashboard with Grade & Health --- */}
+          {nodes.length > 0 && (() => {
+            const fileNodes = nodes.filter((n:any) => n.data.node_type !== 'folder');
+            const avgComplexity = Math.round(fileNodes.reduce((acc: number, n:any) => acc + (n.data.complexity || 0), 0) / Math.max(1, fileNodes.length));
+            
+            // Dynamic Grading Logic
+            let grade = 'A+';
+            let gradeColor = '#10b981'; // Green
+            let healthScore = 100;
+
+            if (avgComplexity > 25) { grade = 'C'; gradeColor = '#ef4444'; healthScore = 65; }
+            else if (avgComplexity > 15) { grade = 'B-'; gradeColor = '#f59e0b'; healthScore = 78; }
+            else if (avgComplexity > 8) { grade = 'A-'; gradeColor = '#3b82f6'; healthScore = 92; }
+
+            return (
+              <div style={{ position: 'absolute', top: '20px', left: '20px', background: 'rgba(15, 23, 42, 0.95)', padding: '20px', borderRadius: '12px', border: `2px solid ${gradeColor}40`, zIndex: 10, backdropFilter: 'blur(8px)', color: '#f8fafc', boxShadow: `0 10px 25px -5px ${gradeColor}30`, minWidth: '280px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '15px', borderBottom: '1px solid #334155', paddingBottom: '15px' }}>
+                  <div>
+                    <h3 style={{ margin: '0 0 5px 0', fontSize: '12px', color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '1px' }}>Repository Grade</h3>
+                    <div style={{ fontSize: '42px', fontWeight: '900', color: gradeColor, lineHeight: '1', textShadow: `0 0 20px ${gradeColor}80` }}>{grade}</div>
+                  </div>
+                  <div style={{ textAlign: 'right' }}>
+                    <h3 style={{ margin: '0 0 5px 0', fontSize: '12px', color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '1px' }}>Health</h3>
+                    <div style={{ fontSize: '24px', fontWeight: 'bold', color: gradeColor }}>{healthScore}/100</div>
+                  </div>
                 </div>
-                <div>
-                  <div style={{ color: '#94a3b8' }}>Folders</div>
-                  <div style={{ fontSize: '18px', fontWeight: 'bold' }}>{nodes.filter((n:any) => n.data.node_type === 'folder').length}</div>
-                </div>
-                <div>
-                  <div style={{ color: '#94a3b8' }}>Avg Complexity</div>
-                  <div style={{ fontSize: '18px', fontWeight: 'bold', color: '#eab308' }}>
-                     {Math.round(nodes.reduce((acc: number, n:any) => acc + (n.data.complexity || 0), 0) / Math.max(1, nodes.filter((n:any) => n.data.complexity).length))}
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '15px', fontSize: '13px' }}>
+                  <div>
+                    <div style={{ color: '#94a3b8', marginBottom: '4px' }}>Total Files</div>
+                    <div style={{ fontSize: '16px', fontWeight: 'bold' }}>{fileNodes.length}</div>
+                  </div>
+                  <div>
+                    <div style={{ color: '#94a3b8', marginBottom: '4px' }}>Avg Complexity</div>
+                    <div style={{ fontSize: '16px', fontWeight: 'bold', color: avgComplexity > 15 ? '#ef4444' : '#eab308' }}>{avgComplexity}</div>
                   </div>
                 </div>
               </div>
-            </div>
-          )}
+            );
+          })()}
         </div>
 
-        {/* Architecture Report Modal (Now with ReactMarkdown!) */}
+        {/* Architecture Report Modal */}
         {isReportModalOpen && (
           <div style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', background: 'rgba(15, 23, 42, 0.85)', zIndex: 3000, display: 'flex', justifyContent: 'center', alignItems: 'center', backdropFilter: 'blur(4px)' }}>
             <div style={{ width: '800px', height: '80%', background: '#1e293b', borderRadius: '12px', border: '1px solid #334155', display: 'flex', flexDirection: 'column', boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.5)' }}>
@@ -392,6 +409,11 @@ export default function GraphCanvas() {
                   <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px', fontSize: '14px' }}><span style={{ color: '#94a3b8' }}>Complexity:</span><span style={{ fontWeight: 'bold', color: selectedNode.data.healthColor }}>{selectedNode.data.complexity || 0}</span></div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px', fontSize: '14px' }}><span style={{ color: '#94a3b8' }}>Functions:</span><span style={{ fontWeight: 'bold' }}>{selectedNode.data.function_count || 0}</span></div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '14px' }}><span style={{ color: '#94a3b8' }}>Classes:</span><span style={{ fontWeight: 'bold' }}>{selectedNode.data.class_count || 0}</span></div>
+                  {/* --- NEW: Individual File Health Score --- */}
+                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px', fontSize: '14px', borderTop: '1px solid #334155', paddingTop: '10px', marginTop: '10px' }}>
+                    <span style={{ color: '#94a3b8', fontWeight: 'bold' }}>Health Score:</span>
+                    <span style={{ fontWeight: 'bold', color: selectedNode.data.healthColor, fontSize: '16px' }}>{Math.max(0, 100 - (selectedNode.data.complexity || 0) * 2)}/100</span>
+                  </div>
                 </div>
 
                 <div style={{ marginTop: '10px' }}>
