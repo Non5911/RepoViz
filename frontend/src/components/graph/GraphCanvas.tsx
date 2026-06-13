@@ -11,6 +11,7 @@ import {
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import * as dagre from 'dagre';
+import ReactMarkdown from 'react-markdown';
 import { analyzeRepo, explainFile, askRepo, getArchitectureReport, getSmells, getImpact } from '../../services/api';
 import FileNode from './FileNode';
 
@@ -54,27 +55,22 @@ export default function GraphCanvas() {
   const [selectedNode, setSelectedNode] = useState<any>(null);
   const [searchTerm, setSearchTerm] = useState('');
 
-  // Explain States
   const [explanation, setExplanation] = useState<string | null>(null);
   const [isExplaining, setIsExplaining] = useState(false);
 
-  // Chat States
   const [isChatOpen, setIsChatOpen] = useState(false);
   const [chatQuery, setChatQuery] = useState('');
   const [chatHistory, setChatHistory] = useState<{role: 'user'|'ai', text: string}[]>([]);
   const [isAsking, setIsAsking] = useState(false);
 
-  // Phase 5: Report States
   const [isReportModalOpen, setIsReportModalOpen] = useState(false);
   const [reportText, setReportText] = useState<string | null>(null);
   const [isGeneratingReport, setIsGeneratingReport] = useState(false);
 
-  // Phase 5: Smells States
   const [isSmellsModalOpen, setIsSmellsModalOpen] = useState(false);
   const [smellsData, setSmellsData] = useState<any>(null);
   const [isLoadingSmells, setIsLoadingSmells] = useState(false);
 
-  // --- NEW PHASE 5: Impact States ---
   const [impactResults, setImpactResults] = useState<any[] | null>(null);
   const [isCalculatingImpact, setIsCalculatingImpact] = useState(false);
 
@@ -99,12 +95,22 @@ export default function GraphCanvas() {
     try {
       const data = await analyzeRepo(repoPath);
       
-      const rfNodes = data.nodes.map((n: any) => ({
-        id: n.id,
-        type: 'fileNode',
-        data: { ...n }, 
-        position: { x: 0, y: 0 },
-      }));
+      const rfNodes = data.nodes.map((n: any) => {
+        // --- NEW: Calculate Node Health Color ---
+        let healthColor = '#3b82f6'; // Default Blue
+        if (n.node_type !== 'folder') {
+          if (n.complexity > 20) healthColor = '#ef4444'; // Red (Danger)
+          else if (n.complexity > 10) healthColor = '#eab308'; // Yellow (Warning)
+          else healthColor = '#10b981'; // Green (Healthy)
+        }
+
+        return {
+          id: n.id,
+          type: 'fileNode',
+          data: { ...n, healthColor }, // Inject color into node data
+          position: { x: 0, y: 0 },
+        };
+      });
       
       const rfEdges = data.edges.map((e: any) => ({
         id: e.id,
@@ -156,7 +162,7 @@ export default function GraphCanvas() {
       const response = await askRepo(repoPath, userMessage);
       setChatHistory(prev => [...prev, { role: 'ai', text: response.answer }]);
     } catch (error) {
-      setChatHistory(prev => [...prev, { role: 'ai', text: 'Error connecting to AI.' }]);
+      setChatHistory(prev => [...prev, { role: 'ai', text: 'Error connecting to AI. Please try a different query.' }]);
     } finally {
       setIsAsking(false);
     }
@@ -203,7 +209,6 @@ export default function GraphCanvas() {
     }
   };
 
-  // --- NEW PHASE 5: Impact Handler ---
   const handleImpactAnalysis = async () => {
     if (!selectedNode || !repoPath) return;
     setIsCalculatingImpact(true);
@@ -220,49 +225,25 @@ export default function GraphCanvas() {
   };
 
   const onConnect = useCallback((params: any) => setEdges((eds) => addEdge(params, eds) as any), [setEdges]);
-  
-  // Reset sidebars when clicking a new node
   const onNodeClick = useCallback((_event: any, node: any) => { 
     setSelectedNode(node); 
     setExplanation(null); 
-    setImpactResults(null); // Clear previous impact data
+    setImpactResults(null); 
   }, []);
 
   const isFolder = selectedNode?.data?.node_type === 'folder' || selectedNode?.data?.language?.toUpperCase() === 'FOLDER';
 
   return (
     <div style={{ width: '100vw', height: '100vh', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-      
-      {/* Top Navbar */}
       <div style={{ height: '80px', background: '#1e293b', display: 'flex', alignItems: 'center', padding: '0 20px', gap: '15px', zIndex: 1000, borderBottom: '1px solid #334155' }}>
-        <input 
-          type="text" value={repoPath} onChange={(e) => setRepoPath(e.target.value)} 
-          placeholder="Enter absolute path"
-          style={{ width: '350px', padding: '10px', borderRadius: '4px', border: '1px solid #475569', background: '#0f172a', color: 'white' }}
-        />
-        <button onClick={handleAnalyze} style={{ padding: '10px 20px', cursor: 'pointer', background: '#3b82f6', color: 'white', border: 'none', borderRadius: '4px', fontWeight: 'bold' }}>
-          {loading ? 'Analyzing...' : 'Analyze Repo'}
-        </button>
-        
+        <input type="text" value={repoPath} onChange={(e) => setRepoPath(e.target.value)} placeholder="Enter absolute path" style={{ width: '350px', padding: '10px', borderRadius: '4px', border: '1px solid #475569', background: '#0f172a', color: 'white' }} />
+        <button onClick={handleAnalyze} style={{ padding: '10px 20px', cursor: 'pointer', background: '#3b82f6', color: 'white', border: 'none', borderRadius: '4px', fontWeight: 'bold' }}>{loading ? 'Analyzing...' : 'Analyze Repo'}</button>
         <div style={{ width: '1px', height: '40px', background: '#475569', margin: '0 10px' }}></div>
-
-        <input 
-          type="text" value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} 
-          placeholder="Search files..."
-          style={{ width: '250px', padding: '10px', borderRadius: '4px', border: '1px solid #475569', background: '#0f172a', color: 'white' }}
-        />
-
-        {/* Phase 5 Action Menu */}
+        <input type="text" value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} placeholder="Search files..." style={{ width: '250px', padding: '10px', borderRadius: '4px', border: '1px solid #475569', background: '#0f172a', color: 'white' }} />
         <div style={{ marginLeft: 'auto', display: 'flex', gap: '10px' }}>
-          <button onClick={handleCheckSmells} style={{ padding: '10px 15px', cursor: 'pointer', background: '#0f172a', color: '#fbbf24', border: '1px solid #fbbf24', borderRadius: '4px', fontWeight: 'bold', transition: 'all 0.2s' }}>
-            🩺 Health Check
-          </button>
-          <button onClick={handleGenerateReport} style={{ padding: '10px 15px', cursor: 'pointer', background: '#0f172a', color: '#10b981', border: '1px solid #10b981', borderRadius: '4px', fontWeight: 'bold', transition: 'all 0.2s' }}>
-            📄 Report
-          </button>
-          <button onClick={() => setIsChatOpen(!isChatOpen)} style={{ padding: '10px 15px', cursor: 'pointer', background: isChatOpen ? '#4c1d95' : 'transparent', color: '#a78bfa', border: '1px solid #a78bfa', borderRadius: '4px', fontWeight: 'bold', transition: 'all 0.2s' }}>
-            💬 Ask AI
-          </button>
+          <button onClick={handleCheckSmells} style={{ padding: '10px 15px', cursor: 'pointer', background: '#0f172a', color: '#fbbf24', border: '1px solid #fbbf24', borderRadius: '4px', fontWeight: 'bold', transition: 'all 0.2s' }}>🩺 Health Check</button>
+          <button onClick={handleGenerateReport} style={{ padding: '10px 15px', cursor: 'pointer', background: '#0f172a', color: '#10b981', border: '1px solid #10b981', borderRadius: '4px', fontWeight: 'bold', transition: 'all 0.2s' }}>📄 Report</button>
+          <button onClick={() => setIsChatOpen(!isChatOpen)} style={{ padding: '10px 15px', cursor: 'pointer', background: isChatOpen ? '#4c1d95' : 'transparent', color: '#a78bfa', border: '1px solid #a78bfa', borderRadius: '4px', fontWeight: 'bold', transition: 'all 0.2s' }}>💬 Ask AI</button>
         </div>
       </div>
 
@@ -272,9 +253,32 @@ export default function GraphCanvas() {
           <ReactFlow nodes={filteredNodes} edges={edges} nodeTypes={nodeTypes} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onConnect={onConnect} onNodeClick={onNodeClick} fitView colorMode="dark">
             <Background color="#334155" /> <Controls style={{ background: '#1e293b', fill: 'white' }} /> <MiniMap style={{ background: '#1e293b' }} nodeColor="#3b82f6" maskColor="rgba(15, 23, 42, 0.8)" />
           </ReactFlow>
+
+          {/* --- NEW: Floating HUD Dashboard --- */}
+          {nodes.length > 0 && (
+            <div style={{ position: 'absolute', top: '20px', left: '20px', background: 'rgba(15, 23, 42, 0.9)', padding: '15px', borderRadius: '8px', border: '1px solid #334155', zIndex: 10, backdropFilter: 'blur(4px)', color: '#f8fafc', boxShadow: '0 10px 15px -3px rgba(0, 0, 0, 0.5)' }}>
+              <h3 style={{ margin: '0 0 10px 0', fontSize: '14px', color: '#3b82f6', textTransform: 'uppercase' }}>📊 Repository Overview</h3>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '15px', fontSize: '13px' }}>
+                <div>
+                  <div style={{ color: '#94a3b8' }}>Total Files</div>
+                  <div style={{ fontSize: '18px', fontWeight: 'bold' }}>{nodes.filter((n:any) => n.data.node_type !== 'folder').length}</div>
+                </div>
+                <div>
+                  <div style={{ color: '#94a3b8' }}>Folders</div>
+                  <div style={{ fontSize: '18px', fontWeight: 'bold' }}>{nodes.filter((n:any) => n.data.node_type === 'folder').length}</div>
+                </div>
+                <div>
+                  <div style={{ color: '#94a3b8' }}>Avg Complexity</div>
+                  <div style={{ fontSize: '18px', fontWeight: 'bold', color: '#eab308' }}>
+                     {Math.round(nodes.reduce((acc: number, n:any) => acc + (n.data.complexity || 0), 0) / Math.max(1, nodes.filter((n:any) => n.data.complexity).length))}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
 
-        {/* Architecture Report Modal */}
+        {/* Architecture Report Modal (Now with ReactMarkdown!) */}
         {isReportModalOpen && (
           <div style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', background: 'rgba(15, 23, 42, 0.85)', zIndex: 3000, display: 'flex', justifyContent: 'center', alignItems: 'center', backdropFilter: 'blur(4px)' }}>
             <div style={{ width: '800px', height: '80%', background: '#1e293b', borderRadius: '12px', border: '1px solid #334155', display: 'flex', flexDirection: 'column', boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.5)' }}>
@@ -282,17 +286,15 @@ export default function GraphCanvas() {
                 <h2 style={{ margin: 0, color: '#10b981', display: 'flex', alignItems: 'center', gap: '10px' }}>📄 AI Architecture Report</h2>
                 <button onClick={() => setIsReportModalOpen(false)} style={{ background: 'none', border: 'none', color: '#94a3b8', fontSize: '20px', cursor: 'pointer' }}>✕</button>
               </div>
-              <div style={{ flexGrow: 1, padding: '20px', overflowY: 'auto', color: '#e2e8f0', fontSize: '15px', lineHeight: '1.6', whiteSpace: 'pre-wrap', fontFamily: 'system-ui, sans-serif' }}>
+              <div style={{ flexGrow: 1, padding: '20px', overflowY: 'auto', color: '#e2e8f0', fontSize: '15px', lineHeight: '1.6', fontFamily: 'system-ui, sans-serif' }}>
                 {isGeneratingReport ? (
                   <div style={{ textAlign: 'center', marginTop: '50px', color: '#10b981' }}>✨ AI is analyzing millions of tokens and writing your report...</div>
                 ) : (
-                  reportText
+                  <ReactMarkdown>{reportText || ''}</ReactMarkdown>
                 )}
               </div>
               <div style={{ padding: '15px 20px', borderTop: '1px solid #334155', display: 'flex', justifyContent: 'flex-end' }}>
-                <button onClick={downloadReport} disabled={isGeneratingReport || !reportText} style={{ padding: '10px 20px', background: '#10b981', color: 'white', border: 'none', borderRadius: '6px', cursor: isGeneratingReport ? 'not-allowed' : 'pointer', fontWeight: 'bold' }}>
-                  Download .md
-                </button>
+                <button onClick={downloadReport} disabled={isGeneratingReport || !reportText} style={{ padding: '10px 20px', background: '#10b981', color: 'white', border: 'none', borderRadius: '6px', cursor: isGeneratingReport ? 'not-allowed' : 'pointer', fontWeight: 'bold' }}>Download .md</button>
               </div>
             </div>
           </div>
@@ -311,35 +313,22 @@ export default function GraphCanvas() {
                   <div style={{ textAlign: 'center', marginTop: '50px', color: '#fbbf24' }}>Scanning graph for technical debt...</div>
                 ) : smellsData ? (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-                    
                     <div style={{ background: '#0f172a', padding: '15px', borderRadius: '8px', borderLeft: '4px solid #ef4444' }}>
                       <h3 style={{ margin: '0 0 10px 0', color: '#ef4444' }}>🔴 God Files (&gt;15 Fan-out)</h3>
-                      {smellsData.god_files.length === 0 ? <span style={{ color: '#64748b' }}>None found!</span> : 
-                        <ul style={{ margin: 0, color: '#e2e8f0', paddingLeft: '20px' }}>{smellsData.god_files.map((f:any, i:number) => <li key={i}>{f.file_path} (Fan-out: {f.fan_out})</li>)}</ul>
-                      }
+                      {smellsData.god_files.length === 0 ? <span style={{ color: '#64748b' }}>None found!</span> : <ul style={{ margin: 0, color: '#e2e8f0', paddingLeft: '20px' }}>{smellsData.god_files.map((f:any, i:number) => <li key={i}>{f.file_path} (Fan-out: {f.fan_out})</li>)}</ul>}
                     </div>
-
                     <div style={{ background: '#0f172a', padding: '15px', borderRadius: '8px', borderLeft: '4px solid #f97316' }}>
                       <h3 style={{ margin: '0 0 10px 0', color: '#f97316' }}>🟠 High Complexity Files (&gt;20)</h3>
-                      {smellsData.complex_files.length === 0 ? <span style={{ color: '#64748b' }}>None found!</span> : 
-                        <ul style={{ margin: 0, color: '#e2e8f0', paddingLeft: '20px' }}>{smellsData.complex_files.map((f:any, i:number) => <li key={i}>{f.file_path} (Complexity: {f.complexity})</li>)}</ul>
-                      }
+                      {smellsData.complex_files.length === 0 ? <span style={{ color: '#64748b' }}>None found!</span> : <ul style={{ margin: 0, color: '#e2e8f0', paddingLeft: '20px' }}>{smellsData.complex_files.map((f:any, i:number) => <li key={i}>{f.file_path} (Complexity: {f.complexity})</li>)}</ul>}
                     </div>
-
                     <div style={{ background: '#0f172a', padding: '15px', borderRadius: '8px', borderLeft: '4px solid #eab308' }}>
                       <h3 style={{ margin: '0 0 10px 0', color: '#eab308' }}>🟡 Large Files (&gt;500 LOC)</h3>
-                      {smellsData.large_files.length === 0 ? <span style={{ color: '#64748b' }}>None found!</span> : 
-                        <ul style={{ margin: 0, color: '#e2e8f0', paddingLeft: '20px' }}>{smellsData.large_files.map((f:any, i:number) => <li key={i}>{f.file_path} (Lines: {f.loc})</li>)}</ul>
-                      }
+                      {smellsData.large_files.length === 0 ? <span style={{ color: '#64748b' }}>None found!</span> : <ul style={{ margin: 0, color: '#e2e8f0', paddingLeft: '20px' }}>{smellsData.large_files.map((f:any, i:number) => <li key={i}>{f.file_path} (Lines: {f.loc})</li>)}</ul>}
                     </div>
-
                     <div style={{ background: '#0f172a', padding: '15px', borderRadius: '8px', borderLeft: '4px solid #8b5cf6' }}>
                       <h3 style={{ margin: '0 0 10px 0', color: '#8b5cf6' }}>🟣 Isolated/Dead Code</h3>
-                      {smellsData.isolated_files.length === 0 ? <span style={{ color: '#64748b' }}>None found!</span> : 
-                        <ul style={{ margin: 0, color: '#e2e8f0', paddingLeft: '20px' }}>{smellsData.isolated_files.map((f:any, i:number) => <li key={i}>{f.file_path}</li>)}</ul>
-                      }
+                      {smellsData.isolated_files.length === 0 ? <span style={{ color: '#64748b' }}>None found!</span> : <ul style={{ margin: 0, color: '#e2e8f0', paddingLeft: '20px' }}>{smellsData.isolated_files.map((f:any, i:number) => <li key={i}>{f.file_path}</li>)}</ul>}
                     </div>
-
                   </div>
                 ) : null}
               </div>
@@ -356,15 +345,10 @@ export default function GraphCanvas() {
             </div>
             <div style={{ flexGrow: 1, padding: '15px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '10px' }}>
               {chatHistory.length === 0 ? (
-                <div style={{ color: '#64748b', textAlign: 'center', marginTop: '20px', fontSize: '14px', lineHeight: '1.5' }}>
-                  Ask a question about your architecture!<br/><br/>
-                  <span style={{ color: '#94a3b8', fontStyle: 'italic' }}>"Where is the database connection handled?"</span>
-                </div>
+                <div style={{ color: '#64748b', textAlign: 'center', marginTop: '20px', fontSize: '14px', lineHeight: '1.5' }}>Ask a question about your architecture!<br/><br/><span style={{ color: '#94a3b8', fontStyle: 'italic' }}>"Where is the database connection handled?"</span></div>
               ) : (
                 chatHistory.map((msg, i) => (
-                  <div key={i} style={{ alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start', background: msg.role === 'user' ? '#3b82f6' : '#334155', color: '#fff', padding: '10px 14px', borderRadius: '8px', maxWidth: '85%', fontSize: '14px', lineHeight: '1.5', wordBreak: 'break-word' }}>
-                    {msg.text}
-                  </div>
+                  <div key={i} style={{ alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start', background: msg.role === 'user' ? '#3b82f6' : '#334155', color: '#fff', padding: '10px 14px', borderRadius: '8px', maxWidth: '85%', fontSize: '14px', lineHeight: '1.5', wordBreak: 'break-word' }}>{msg.text}</div>
                 ))
               )}
               {isAsking && <div style={{ alignSelf: 'flex-start', background: '#334155', color: '#a78bfa', padding: '10px 14px', borderRadius: '8px', fontSize: '14px' }}>AI is thinking...</div>}
@@ -405,18 +389,13 @@ export default function GraphCanvas() {
                   <h3 style={{ margin: '0 0 15px 0', fontSize: '14px', color: '#cbd5e1', textTransform: 'uppercase' }}>Code Metrics</h3>
                   <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px', fontSize: '14px' }}><span style={{ color: '#94a3b8' }}>Language:</span><span style={{ fontWeight: 'bold', color: '#eab308' }}>{selectedNode.data.language?.toUpperCase() || 'Unknown'}</span></div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px', fontSize: '14px' }}><span style={{ color: '#94a3b8' }}>Lines of Code:</span><span style={{ fontWeight: 'bold' }}>{selectedNode.data.loc || 0}</span></div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px', fontSize: '14px' }}><span style={{ color: '#94a3b8' }}>Complexity:</span><span style={{ fontWeight: 'bold', color: selectedNode.data.complexity > 10 ? '#ef4444' : '#22c55e' }}>{selectedNode.data.complexity || 0}</span></div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px', fontSize: '14px' }}><span style={{ color: '#94a3b8' }}>Complexity:</span><span style={{ fontWeight: 'bold', color: selectedNode.data.healthColor }}>{selectedNode.data.complexity || 0}</span></div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px', fontSize: '14px' }}><span style={{ color: '#94a3b8' }}>Functions:</span><span style={{ fontWeight: 'bold' }}>{selectedNode.data.function_count || 0}</span></div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '14px' }}><span style={{ color: '#94a3b8' }}>Classes:</span><span style={{ fontWeight: 'bold' }}>{selectedNode.data.class_count || 0}</span></div>
                 </div>
 
-                {/* --- NEW PHASE 5: Blast Radius Trigger & Results --- */}
                 <div style={{ marginTop: '10px' }}>
-                  <button 
-                    onClick={handleImpactAnalysis} 
-                    disabled={isCalculatingImpact}
-                    style={{ width: '100%', padding: '10px', background: isCalculatingImpact ? '#475569' : '#ef4444', color: 'white', border: 'none', borderRadius: '6px', fontWeight: 'bold', cursor: isCalculatingImpact ? 'not-allowed' : 'pointer' }}
-                  >
+                  <button onClick={handleImpactAnalysis} disabled={isCalculatingImpact} style={{ width: '100%', padding: '10px', background: isCalculatingImpact ? '#475569' : '#ef4444', color: 'white', border: 'none', borderRadius: '6px', fontWeight: 'bold', cursor: isCalculatingImpact ? 'not-allowed' : 'pointer' }}>
                     {isCalculatingImpact ? '💥 Calculating...' : '💥 Analyze Blast Radius'}
                   </button>
                 </div>
@@ -428,9 +407,7 @@ export default function GraphCanvas() {
                       <span style={{ fontSize: '13px', color: '#f87171' }}>No dependents found. Safe to modify!</span>
                     ) : (
                       <ul style={{ margin: 0, paddingLeft: '20px', color: '#fecaca', fontSize: '13px', display: 'flex', flexDirection: 'column', gap: '5px' }}>
-                        {impactResults.map((file: any, i: number) => (
-                          <li key={i}>{file.label} <span style={{color: '#ef4444'}}>(Dist: {file.distance})</span></li>
-                        ))}
+                        {impactResults.map((file: any, i: number) => <li key={i}>{file.label} <span style={{color: '#ef4444'}}>(Dist: {file.distance})</span></li>)}
                       </ul>
                     )}
                   </div>
