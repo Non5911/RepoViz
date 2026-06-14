@@ -7,13 +7,23 @@ export const analyzeRepo = async (repoPath: string) => {
   return response.data;
 };
 
-export const explainFile = async (repoRoot: string, filePath: string, level: string = 'file') => {
-  const response = await axios.post(`${API_URL}/explain`, { 
-    repo_root: repoRoot, 
-    file_path: filePath,
-    level: level 
+export const explainFile = async (repoPath: string, filePath: string, level: string = "file") => {
+  const response = await fetch('http://localhost:8000/api/explain', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      repo_root: repoPath, 
+      file_path: filePath,
+      level: level         
+    }),
   });
-  return response.data;
+
+  if (!response.ok) {
+    throw new Error('Network response was not ok');
+  }
+  return response.json();
 };
 
 export const askRepo = async (repoPath: string, query: string) => {

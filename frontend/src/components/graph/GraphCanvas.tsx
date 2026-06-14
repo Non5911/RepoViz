@@ -108,7 +108,6 @@ export default function GraphCanvas() {
     });
   }, [nodes, searchTerm, impactResults, selectedNode, pathResult, heatmapMode]);
 
-  // --- NEW: Search Match Counter ---
   const matchCount = useMemo(() => {
     if (!searchTerm) return 0;
     return filteredNodes.filter((n: any) => !n.data.isDimmed).length;
@@ -356,14 +355,12 @@ export default function GraphCanvas() {
   const graphDensity = fileNodesList.length > 1 ? (edges.length / (fileNodesList.length * (fileNodesList.length - 1))).toFixed(4) : "0";
 
   return (
-    // --- NEW: Added margin/padding resets here to nuke browser defaults ---
     <div style={{ margin: 0, padding: 0, width: '100vw', height: '100vh', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
       <div style={{ height: '80px', background: '#1e293b', display: 'flex', alignItems: 'center', padding: '0 20px', gap: '15px', zIndex: 1000, borderBottom: '1px solid #334155' }}>
         <input type="text" value={repoPath} onChange={(e) => setRepoPath(e.target.value)} placeholder="Enter absolute path" style={{ width: '350px', padding: '10px', borderRadius: '4px', border: '1px solid #475569', background: '#0f172a', color: 'white' }} />
         <button onClick={handleAnalyze} style={{ padding: '10px 20px', cursor: 'pointer', background: '#3b82f6', color: 'white', border: 'none', borderRadius: '4px', fontWeight: 'bold' }}>{loading ? 'Analyzing...' : 'Analyze Repo'}</button>
         <div style={{ width: '1px', height: '40px', background: '#475569', margin: '0 10px' }}></div>
         
-        {/* --- NEW: Search Container with Match Counter --- */}
         <div style={{ display: 'flex', flexDirection: 'column', position: 'relative' }}>
           <input type="text" value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} placeholder="Search files..." style={{ width: '200px', padding: '10px', borderRadius: '4px', border: '1px solid #475569', background: '#0f172a', color: 'white' }} />
           {searchTerm && <span style={{ position: 'absolute', top: '40px', left: '0', fontSize: '10px', color: '#94a3b8', background: '#1e293b', padding: '2px 4px', borderRadius: '0 0 4px 4px' }}>{matchCount} matches found</span>}
@@ -388,55 +385,56 @@ export default function GraphCanvas() {
       <div style={{ flexGrow: 1, position: 'relative', display: 'flex', background: '#0f172a' }}>
         
         <div style={{ flexGrow: 1, position: 'relative' }}>
-          {/* --- NEW: Added minZoom={0.05} to allow infinite zoom out --- */}
           <ReactFlow nodes={filteredNodes as any} edges={renderedEdges as any} nodeTypes={nodeTypes} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onConnect={onConnect} onNodeClick={onNodeClick} fitView fitViewOptions={{ padding: 0.15 }} minZoom={0.05} colorMode="dark">
             <Background color="#1e293b" /> <Controls style={{ background: '#1e293b', fill: 'white' }} /> <MiniMap style={{ background: '#1e293b' }} nodeColor="#3b82f6" maskColor="rgba(15, 23, 42, 0.8)" />
           </ReactFlow>
 
-          {repoStats && (
-            <div style={{ position: 'absolute', top: '20px', left: '20px', background: 'rgba(15, 23, 42, 0.95)', padding: '20px', borderRadius: '12px', border: `1px solid #334155`, zIndex: 10, backdropFilter: 'blur(8px)', color: '#f8fafc', boxShadow: `0 10px 25px -5px rgba(0,0,0,0.5)`, minWidth: '320px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid #334155', paddingBottom: '15px', marginBottom: '15px' }}>
+          <div style={{ position: 'absolute', top: '20px', left: '20px', display: 'flex', flexDirection: 'column', gap: '20px', zIndex: 10, pointerEvents: 'none' }}>
+            
+            {repoStats && (
+              <div style={{ pointerEvents: 'auto', background: 'rgba(15, 23, 42, 0.95)', padding: '20px', borderRadius: '12px', border: `1px solid #334155`, backdropFilter: 'blur(8px)', color: '#f8fafc', boxShadow: `0 10px 25px -5px rgba(0,0,0,0.5)`, minWidth: '320px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid #334155', paddingBottom: '15px', marginBottom: '15px' }}>
+                  <div>
+                    <div style={{ fontSize: '11px', color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '1px' }}>Codebase Grade</div>
+                    <div style={{ fontSize: '38px', fontWeight: '900', color: repoStats.grade.includes('A') ? '#10b981' : (repoStats.grade.includes('B') ? '#3b82f6' : '#ef4444') }}>{repoStats.grade}</div>
+                  </div>
+                  <div style={{ textAlign: 'right', display: 'flex', flexDirection: 'column', gap: '5px' }}>
+                      <div style={{ fontSize: '13px' }}><span style={{ color: '#94a3b8'}}>Files:</span> <b>{repoStats.total_files}</b></div>
+                      <div style={{ fontSize: '13px' }}><span style={{ color: '#94a3b8'}}>Cycles:</span> <b style={{ color: repoStats.detailed_cycles.length > 0 ? '#ef4444' : '#10b981' }}>{repoStats.detailed_cycles.length}</b></div>
+                      <div style={{ fontSize: '13px' }}><span style={{ color: '#94a3b8'}}>Dead:</span> <b style={{ color: repoStats.dead_files.length > 0 ? '#eab308' : '#10b981' }}>{repoStats.dead_files.length}</b></div>
+                  </div>
+                </div>
+
+                <div style={{ marginBottom: '15px' }}>
+                  <div style={{ fontSize: '11px', color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '1px', marginBottom: '5px' }}>⭐ Top Modules (Centrality)</div>
+                  {repoStats.critical_modules.length > 0 ? repoStats.critical_modules.slice(0,3).map((c: string, i: number) => <div key={i} style={{ fontSize: '13px', color: '#a78bfa' }}>• {c}</div>) : <div style={{ fontSize: '13px', color: '#64748b' }}>None detected</div>}
+                </div>
+
                 <div>
-                  <div style={{ fontSize: '11px', color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '1px' }}>Codebase Grade</div>
-                  <div style={{ fontSize: '38px', fontWeight: '900', color: repoStats.grade.includes('A') ? '#10b981' : (repoStats.grade.includes('B') ? '#3b82f6' : '#ef4444') }}>{repoStats.grade}</div>
-                </div>
-                <div style={{ textAlign: 'right', display: 'flex', flexDirection: 'column', gap: '5px' }}>
-                    <div style={{ fontSize: '13px' }}><span style={{ color: '#94a3b8'}}>Files:</span> <b>{repoStats.total_files}</b></div>
-                    <div style={{ fontSize: '13px' }}><span style={{ color: '#94a3b8'}}>Cycles:</span> <b style={{ color: repoStats.detailed_cycles.length > 0 ? '#ef4444' : '#10b981' }}>{repoStats.detailed_cycles.length}</b></div>
-                    <div style={{ fontSize: '13px' }}><span style={{ color: '#94a3b8'}}>Dead:</span> <b style={{ color: repoStats.dead_files.length > 0 ? '#eab308' : '#10b981' }}>{repoStats.dead_files.length}</b></div>
+                  <div style={{ fontSize: '11px', color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '1px', marginBottom: '5px' }}>🚨 Refactoring Hotspots</div>
+                  {repoStats.hotspots.length > 0 ? repoStats.hotspots.slice(0,3).map((h: string, i: number) => <div key={i} style={{ fontSize: '13px', color: '#ef4444' }}>• {h}</div>) : <div style={{ fontSize: '13px', color: '#10b981' }}>None detected</div>}
                 </div>
               </div>
+            )}
 
-              <div style={{ marginBottom: '15px' }}>
-                <div style={{ fontSize: '11px', color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '1px', marginBottom: '5px' }}>⭐ Top Modules (Centrality)</div>
-                {repoStats.critical_modules.length > 0 ? repoStats.critical_modules.slice(0,3).map((c: string, i: number) => <div key={i} style={{ fontSize: '13px', color: '#a78bfa' }}>• {c}</div>) : <div style={{ fontSize: '13px', color: '#64748b' }}>None detected</div>}
+            {nodes.length > 0 && (
+              <div style={{ pointerEvents: 'auto', background: 'rgba(15, 23, 42, 0.95)', padding: '15px', borderRadius: '8px', border: `1px solid #334155`, backdropFilter: 'blur(8px)', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                <div style={{ fontSize: '10px', color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '1px', marginBottom: '2px' }}>Architecture Legend</div>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', fontSize: '12px', color: '#e2e8f0' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}><div style={{ width: '8px', height: '8px', background: '#3b82f6', borderRadius: '2px' }}></div>API / Presentation</div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}><div style={{ width: '8px', height: '8px', background: '#a855f7', borderRadius: '2px' }}></div>Data / Storage</div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}><div style={{ width: '8px', height: '8px', background: '#10b981', borderRadius: '2px' }}></div>Business Core</div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}><div style={{ width: '8px', height: '8px', background: '#f97316', borderRadius: '2px' }}></div>Infrastructure</div>
+                </div>
+                <div style={{ width: '100%', height: '1px', background: '#334155', margin: '4px 0' }}></div>
+                <div style={{ fontSize: '10px', color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '1px', marginBottom: '2px' }}>Edge Types</div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '12px', color: '#e2e8f0' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}><div style={{ width: '20px', height: '2px', background: '#06b6d4' }}></div>Direct Dependency</div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}><div style={{ width: '20px', height: '2px', borderTop: '2px dashed #475569' }}></div>Folder Structure</div>
+                </div>
               </div>
-
-              <div>
-                <div style={{ fontSize: '11px', color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '1px', marginBottom: '5px' }}>🚨 Refactoring Hotspots</div>
-                {repoStats.hotspots.length > 0 ? repoStats.hotspots.slice(0,3).map((h: string, i: number) => <div key={i} style={{ fontSize: '13px', color: '#ef4444' }}>• {h}</div>) : <div style={{ fontSize: '13px', color: '#10b981' }}>None detected</div>}
-              </div>
-            </div>
-          )}
-
-          {/* --- NEW: The Floating Clarity Legend --- */}
-          {nodes.length > 0 && (
-            <div style={{ position: 'absolute', bottom: '20px', left: '20px', background: 'rgba(15, 23, 42, 0.95)', padding: '15px', borderRadius: '8px', border: `1px solid #334155`, zIndex: 10, backdropFilter: 'blur(8px)', display: 'flex', flexDirection: 'column', gap: '10px' }}>
-              <div style={{ fontSize: '10px', color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '1px', marginBottom: '2px' }}>Architecture Legend</div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', fontSize: '12px', color: '#e2e8f0' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}><div style={{ width: '8px', height: '8px', background: '#3b82f6', borderRadius: '2px' }}></div>API / Presentation</div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}><div style={{ width: '8px', height: '8px', background: '#a855f7', borderRadius: '2px' }}></div>Data / Storage</div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}><div style={{ width: '8px', height: '8px', background: '#10b981', borderRadius: '2px' }}></div>Business Core</div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}><div style={{ width: '8px', height: '8px', background: '#f97316', borderRadius: '2px' }}></div>Infrastructure</div>
-              </div>
-              <div style={{ width: '100%', height: '1px', background: '#334155', margin: '4px 0' }}></div>
-              <div style={{ fontSize: '10px', color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '1px', marginBottom: '2px' }}>Edge Types</div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '12px', color: '#e2e8f0' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}><div style={{ width: '20px', height: '2px', background: '#06b6d4' }}></div>Direct Dependency</div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}><div style={{ width: '20px', height: '2px', borderTop: '2px dashed #475569' }}></div>Folder Structure</div>
-              </div>
-            </div>
-          )}
+            )}
+          </div>
         </div>
 
         {isStatsModalOpen && (
@@ -448,11 +446,11 @@ export default function GraphCanvas() {
               </div>
               <div style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: '15px' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', background: '#0f172a', padding: '15px', borderRadius: '8px' }}>
-                  <span style={{ color: '#94a3b8' }}>Nodes ($|V|$)</span>
+                  <span style={{ color: '#94a3b8' }}>Nodes (|V|)</span>
                   <span style={{ fontWeight: 'bold', color: '#e2e8f0' }}>{nodes.length}</span>
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', background: '#0f172a', padding: '15px', borderRadius: '8px' }}>
-                  <span style={{ color: '#94a3b8' }}>Dependency Edges ($|E|$)</span>
+                  <span style={{ color: '#94a3b8' }}>Dependency Edges (|E|)</span>
                   <span style={{ fontWeight: 'bold', color: '#e2e8f0' }}>{edges.filter((e: any) => e.edge_type !== 'structure').length}</span>
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', background: '#0f172a', padding: '15px', borderRadius: '8px' }}>
@@ -503,7 +501,6 @@ export default function GraphCanvas() {
 
               {pathResult && (
                 <div style={{ background: '#0f172a', padding: '15px', borderRadius: '6px', border: '1px solid #334155', marginTop: '5px' }}>
-                  {/* --- NEW: Path Meta-data Tags --- */}
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
                       <h4 style={{ margin: 0, color: '#e2e8f0', fontSize: '14px' }}>Routing Result</h4>
                       {pathResult.path && pathResult.path.length > 0 && <span style={{ fontSize: '11px', background: '#1e293b', color: '#38bdf8', padding: '2px 6px', borderRadius: '4px' }}>Length: {pathResult.path.length - 1}</span>}
@@ -552,8 +549,6 @@ export default function GraphCanvas() {
             <div style={{ width: '800px', height: '80%', background: '#1e293b', borderRadius: '12px', border: '1px solid #334155', display: 'flex', flexDirection: 'column', boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.5)' }}>
               <div style={{ padding: '20px', borderBottom: '1px solid #334155', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <h2 style={{ margin: 0, color: '#fbbf24', display: 'flex', alignItems: 'center', gap: '10px' }}>🩺 Repository Health Check</h2>
-                
-                {/* --- NEW: Severity Badges in Header --- */}
                 {smellsData && (
                     <div style={{ display: 'flex', gap: '10px', marginLeft: '20px' }}>
                         <span style={{ background: '#450a0a', color: '#ef4444', border: '1px solid #7f1d1d', padding: '4px 8px', borderRadius: '4px', fontSize: '12px', fontWeight: 'bold' }}>Critical: {smellsData.god_files.length}</span>
@@ -602,7 +597,7 @@ export default function GraphCanvas() {
                 <div style={{ color: '#64748b', textAlign: 'center', marginTop: '20px', fontSize: '14px', lineHeight: '1.5' }}>Ask a question about your architecture!<br/><br/><span style={{ color: '#94a3b8', fontStyle: 'italic' }}>"Where is the database connection handled?"</span></div>
               ) : (
                 chatHistory.map((msg, i) => (
-                  <div key={i} style={{ alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start', background: msg.role === 'user' ? '#3b82f6' : '#334155', color: '#fff', padding: '10px 14px', borderRadius: '8px', maxWidth: '85%', fontSize: '14px', lineHeight: '1.5', wordBreak: 'break-word', overflowX: 'auto' }}>
+                  <div key={i} style={{ alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start', background: msg.role === 'user' ? '#3b82f6' : '#334155', color: '#fff', padding: '10px 14px', borderRadius: '8px', maxWidth: '85%', fontSize: '14px', lineHeight: '1.5', wordBreak: 'break-word', overflowX: 'auto', flexShrink: 0 }}>
                     {msg.role === 'ai' ? (
                       <ReactMarkdown>{msg.text}</ReactMarkdown>
                     ) : (
@@ -611,9 +606,9 @@ export default function GraphCanvas() {
                   </div>
                 ))
               )}
-              {isAsking && <div style={{ alignSelf: 'flex-start', background: '#334155', color: '#a78bfa', padding: '10px 14px', borderRadius: '8px', fontSize: '14px' }}>AI is thinking...</div>}
+              {isAsking && <div style={{ alignSelf: 'flex-start', background: '#334155', color: '#a78bfa', padding: '10px 14px', borderRadius: '8px', fontSize: '14px', flexShrink: 0 }}>AI is thinking...</div>}
             </div>
-            <form onSubmit={handleAskSubmit} style={{ padding: '15px', borderTop: '1px solid #334155', background: '#0f172a', display: 'flex', gap: '10px' }}>
+            <form onSubmit={handleAskSubmit} style={{ padding: '15px', borderTop: '1px solid #334155', background: '#0f172a', display: 'flex', gap: '10px', flexShrink: 0 }}>
               <input type="text" value={chatQuery} onChange={(e) => setChatQuery(e.target.value)} placeholder="Ask anything..." disabled={isAsking || !repoPath} style={{ flexGrow: 1, padding: '10px', borderRadius: '4px', border: '1px solid #475569', background: '#1e293b', color: 'white' }} />
               <button type="submit" disabled={isAsking || !repoPath} style={{ padding: '10px 15px', background: '#8b5cf6', color: 'white', border: 'none', borderRadius: '4px', cursor: isAsking ? 'not-allowed' : 'pointer', fontWeight: 'bold' }}>Send</button>
             </form>
@@ -621,30 +616,30 @@ export default function GraphCanvas() {
         )}
 
         {selectedNode && (
-          <div style={{ width: '350px', background: '#1e293b', borderLeft: '1px solid #334155', padding: '20px', color: '#f8fafc', display: 'flex', flexDirection: 'column', gap: '15px', boxShadow: '-4px 0 15px rgba(0,0,0,0.3)', zIndex: 10, overflowY: 'auto' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <div style={{ width: '350px', minWidth: '350px', height: '100%', boxSizing: 'border-box', background: '#1e293b', borderLeft: '1px solid #334155', padding: '20px', color: '#f8fafc', display: 'flex', flexDirection: 'column', gap: '15px', boxShadow: '-4px 0 15px rgba(0,0,0,0.3)', zIndex: 10, overflowY: 'auto' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexShrink: 0 }}>
               <h2 style={{ margin: 0, fontSize: '18px', color: '#e2e8f0' }}>Details</h2>
               <button onClick={() => { setSelectedNode(null); setImpactResults(null); setExplanation(null); }} style={{ background: 'transparent', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: '16px' }}>✕</button>
             </div>
-            <hr style={{ borderColor: '#334155', width: '100%' }} />
-            <div>
+            <hr style={{ borderColor: '#334155', width: '100%', flexShrink: 0 }} />
+            <div style={{ flexShrink: 0 }}>
               <label style={{ color: '#94a3b8', fontSize: '12px', textTransform: 'uppercase' }}>{isFolder ? 'Folder Name' : 'File Name'}</label>
               <div style={{ fontSize: '16px', fontWeight: 'bold', wordBreak: 'break-all' }}>{selectedNode.data.label}</div>
             </div>
-            <div>
+            <div style={{ flexShrink: 0 }}>
               <label style={{ color: '#94a3b8', fontSize: '12px', textTransform: 'uppercase' }}>Architecture Layer</label>
               <div style={{ fontSize: '14px', fontWeight: 'bold', color: '#38bdf8', marginTop: '5px' }}>{selectedNode.data.architecture_layer || 'Unknown'}</div>
             </div>
             
             {isFolder ? (
-              <div style={{ background: '#0f172a', padding: '15px', borderRadius: '6px', border: '1px solid #334155', marginTop: '10px' }}>
+              <div style={{ background: '#0f172a', padding: '15px', borderRadius: '6px', border: '1px solid #334155', marginTop: '10px', flexShrink: 0 }}>
                 <h3 style={{ margin: '0 0 15px 0', fontSize: '14px', color: '#cbd5e1', textTransform: 'uppercase' }}>Directory Info</h3>
                 <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px', fontSize: '14px' }}><span style={{ color: '#94a3b8' }}>Type:</span><span style={{ fontWeight: 'bold', color: '#3b82f6' }}>Folder</span></div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '14px' }}><span style={{ color: '#94a3b8' }}>Contains:</span><span style={{ fontWeight: 'bold' }}>{selectedNode.data.child_count || 0} Items</span></div>
               </div>
             ) : (
               <>
-                <div style={{ background: '#0f172a', padding: '15px', borderRadius: '6px', border: '1px solid #334155', marginTop: '10px' }}>
+                <div style={{ background: '#0f172a', padding: '15px', borderRadius: '6px', border: '1px solid #334155', marginTop: '10px', flexShrink: 0 }}>
                   <h3 style={{ margin: '0 0 10px 0', fontSize: '13px', color: '#cbd5e1', textTransform: 'uppercase' }}>Transparent Health Score</h3>
                   <div style={{ fontSize: '13px' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '5px' }}><span>Base:</span> <span style={{ color: '#10b981' }}>100</span></div>
@@ -655,14 +650,14 @@ export default function GraphCanvas() {
                   </div>
                 </div>
 
-                <div style={{ marginTop: '10px' }}>
+                <div style={{ marginTop: '10px', flexShrink: 0 }}>
                   <button onClick={handleImpactAnalysis} disabled={isCalculatingImpact} style={{ width: '100%', padding: '10px', background: isCalculatingImpact ? '#475569' : '#ef4444', color: 'white', border: 'none', borderRadius: '6px', fontWeight: 'bold', cursor: isCalculatingImpact ? 'not-allowed' : 'pointer' }}>
                     {isCalculatingImpact ? '💥 Calculating...' : '💥 Analyze Blast Radius'}
                   </button>
                 </div>
 
                 {impactResults && (
-                  <div style={{ background: '#450a0a', padding: '15px', borderRadius: '6px', border: '1px solid #7f1d1d', marginTop: '10px' }}>
+                  <div style={{ background: '#450a0a', padding: '15px', borderRadius: '6px', border: '1px solid #7f1d1d', marginTop: '10px', flexShrink: 0 }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
                         <h3 style={{ margin: 0, fontSize: '13px', color: '#fca5a5', textTransform: 'uppercase' }}>⚠️ Impacted ({impactResults.length})</h3>
                         <span style={{ fontSize: '11px', fontWeight: 'bold', color: riskColor, background: 'rgba(0,0,0,0.3)', padding: '2px 6px', borderRadius: '4px' }}>Risk: {riskLevel}</span>
@@ -679,14 +674,16 @@ export default function GraphCanvas() {
               </>
             )}
 
+            {/* --- UPGRADED: AI box now perfectly absorbs space and scrolls internally --- */}
             {explanation && (
-              <div style={{ background: '#1e1b4b', padding: '15px', borderRadius: '6px', border: '1px solid #4c1d95', marginTop: '10px', color: '#e2e8f0', fontSize: '14px', lineHeight: '1.5' }}>
-                <h3 style={{ margin: '0 0 10px 0', fontSize: '13px', color: '#a78bfa', textTransform: 'uppercase', display: 'flex', alignItems: 'center', gap: '5px' }}>✨ AI Analysis</h3>
+              <div style={{ background: '#1e1b4b', padding: '15px', borderRadius: '6px', border: '1px solid #4c1d95', marginTop: '10px', color: '#e2e8f0', fontSize: '14px', lineHeight: '1.5', flexGrow: 1, overflowY: 'auto', minHeight: 0 }}>
+                <h3 style={{ margin: '0 0 10px 0', fontSize: '13px', color: '#a78bfa', textTransform: 'uppercase', display: 'flex', alignItems: 'center', gap: '5px', flexShrink: 0 }}>✨ AI Analysis</h3>
                 <ReactMarkdown>{explanation}</ReactMarkdown>
               </div>
             )}
 
-            <div style={{ display: 'flex', gap: '10px', marginTop: 'auto' }}>
+            {/* --- UPGRADED: Buttons have flexShrink: 0 to stay pinned at the bottom --- */}
+            <div style={{ display: 'flex', gap: '10px', marginTop: 'auto', paddingTop: '10px', flexShrink: 0 }}>
                 <button onClick={handleExplain} disabled={isExplaining || isRefactoring} style={{ flex: 1, padding: '12px', background: isExplaining ? '#475569' : 'linear-gradient(135deg, #8b5cf6 0%, #6366f1 100%)', color: 'white', border: 'none', borderRadius: '6px', fontWeight: 'bold', cursor: (isExplaining || isRefactoring) ? 'not-allowed' : 'pointer', boxShadow: '0 4px 6px -1px rgba(0, 0, 0, 0.1)', fontSize: '13px' }}>
                   {isExplaining ? '✨...' : '✨ Explain AI'}
                 </button>
