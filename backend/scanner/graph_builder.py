@@ -13,10 +13,22 @@ def compute_health_score(loc: int, dep_count: int, complexity: int, is_entry: bo
         health = max(health, 60)
     return health
 
+# --- NEW: Architecture Layer Heuristic ---
+def detect_layer(file_path: str) -> str:
+    fp_lower = file_path.lower()
+    if any(x in fp_lower for x in ['api', 'route', 'controller', 'view', 'ui', 'component', 'frontend', 'app.py', 'main.py', 'index']):
+        return "Presentation / API"
+    if any(x in fp_lower for x in ['db', 'model', 'schema', 'repository', 'storage', 'cache', 'database']):
+        return "Data / Storage"
+    if any(x in fp_lower for x in ['config', 'setting', 'docker', 'setup', 'env', 'util', 'helper', 'constant']):
+        return "Infrastructure / Config"
+    return "Business / Core"
+
 def build_graph(repo_root: str) -> GraphResponse:
     tree = walk_repo(repo_root)
     folders, files = tree['folders'], tree['files']
     path_to_id = {data['file_path']: data['id'] for data in files.values()}
+    id_to_label = {data['id']: data['label'] for data in files.values()} # Fast lookup for cycles
     parsed = {fp: parse_file(fp, repo_root) for fp in files.keys()}
 
     G = nx.DiGraph()
@@ -28,7 +40,7 @@ def build_graph(repo_root: str) -> GraphResponse:
     edge_counter = 0
     in_degree = {fid: 0 for fid in path_to_id.values()}
     fan_out = {}
-    has_external = False # Track if we need the global external node
+    has_external = False 
 
     for file_path, parse_data in parsed.items():
         source_id = path_to_id[file_path]
@@ -61,17 +73,17 @@ def build_graph(repo_root: str) -> GraphResponse:
                         target_id = p_id
                         break
 
-            # Group all unresolved imports into a single "External Libraries" node
             if not target_id:
                 if not has_external:
                     nodes.append(Node(
                         id="ext_libs", label="External Libraries", file_path="external", extension="",
                         loc=0, complexity=0, health_score=100, language="external",
                         node_type="external", fan_in=0, fan_out=0,
-                        function_count=0, class_count=0
+                        function_count=0, class_count=0, architecture_layer="External"
                     ))
                     G.add_node("ext_libs")
                     in_degree["ext_libs"] = 0
+                    id_to_label["ext_libs"] = "External Libraries"
                     has_external = True
                 
                 target_id = "ext_libs"
@@ -84,26 +96,26 @@ def build_graph(repo_root: str) -> GraphResponse:
                 in_degree[target_id] = in_degree.get(target_id, 0) + 1
                 seen_targets.add(target_id)
 
-    cyclic_nodes = {node for cycle in nx.simple_cycles(G) for node in cycle}
+    # --- UPGRADED: Extract Exact Cycle Paths ---
+    raw_cycles = list(nx.simple_cycles(G))
+    cyclic_nodes = {node for cycle in raw_cycles for node in cycle}
+    detailed_cycles = [[id_to_label.get(nid, nid) for nid in c] for c in raw_cycles[:15]] # Limit to 15 to avoid massive payloads
     
     total_loc = 0
     lang_counts = {}
+    layer_counts = {"Presentation / API": 0, "Data / Storage": 0, "Infrastructure / Config": 0, "Business / Core": 0}
     dead_files = []
     total_funcs = 0 
 
-    # --- UPGRADED: Add folder nodes AND structural edges ---
     for data in folders.values():
         fid = data['id']
         parent_id = data.get('parent_id')
-        
         nodes.append(Node(
             id=fid, label=data['label'], file_path=data['file_path'], extension='',
             loc=0, complexity=0, health_score=100, language='folder', node_type='folder',
             parent_id=parent_id, child_count=data['child_count'],
-            function_count=0, class_count=0
+            function_count=0, class_count=0, architecture_layer="Directory"
         ))
-        
-        # Link folder to its parent folder (ONLY for UI, not NetworkX)
         if parent_id:
             edge_counter += 1
             edges.append(Edge(id=f"e{edge_counter}", source=parent_id, target=fid, edge_type="structure"))
@@ -113,11 +125,13 @@ def build_graph(repo_root: str) -> GraphResponse:
         fid = data['id']
         parent_id = data.get('parent_id')
         health = compute_health_score(data['loc'], len(p_data['imports']), p_data['complexity'], p_data['is_entry'])
+        layer = detect_layer(fp)
         
         is_dead = in_degree.get(fid, 0) == 0 and not p_data['is_entry']
         if is_dead: dead_files.append(data['label'])
         
         lang_counts[data['language']] = lang_counts.get(data['language'], 0) + 1
+        layer_counts[layer] = layer_counts.get(layer, 0) + 1
         total_loc += data['loc']
         funcs = p_data.get('functions', 0)
         total_funcs += funcs
@@ -127,13 +141,11 @@ def build_graph(repo_root: str) -> GraphResponse:
             loc=data['loc'], complexity=p_data['complexity'], health_score=health,
             language=data['language'], is_entry=p_data['is_entry'], is_dead=is_dead,
             in_cycle=fid in cyclic_nodes, node_type='file', parent_id=parent_id,
-            fan_in=in_degree.get(fid, 0),
-            fan_out=fan_out.get(fid, 0),
-            function_count=funcs,
-            class_count=p_data.get('classes', 0)
+            fan_in=in_degree.get(fid, 0), fan_out=fan_out.get(fid, 0),
+            function_count=funcs, class_count=p_data.get('classes', 0),
+            architecture_layer=layer
         ))
         
-        # --- UPGRADED: Link file to its parent folder ---
         if parent_id:
             edge_counter += 1
             edges.append(Edge(id=f"e{edge_counter}", source=parent_id, target=fid, edge_type="structure"))
@@ -157,7 +169,7 @@ def build_graph(repo_root: str) -> GraphResponse:
     elif avg_health >= 60: grade = "C"
     else: grade = "F"
 
-    # Calculate true Critical Modules using NetworkX Betweenness Centrality
+    # --- UPGRADED: Formal Betweenness Centrality ---
     try:
         betweenness = nx.betweenness_centrality(G)
     except Exception:
@@ -165,15 +177,13 @@ def build_graph(repo_root: str) -> GraphResponse:
         
     max_fan = max(in_degree.values()) if in_degree else 1
     for n in file_nodes:
+        n.centrality = betweenness.get(n.id, 0.0)
         n_fan_norm = in_degree.get(n.id, 0) / max_fan
-        n_betw = betweenness.get(n.id, 0.0)
-        # Store temporary criticality score
-        n._criticality = (0.7 * n_fan_norm) + (0.3 * n_betw) 
+        n._criticality = (0.7 * n_fan_norm) + (0.3 * n.centrality) 
 
     file_nodes.sort(key=lambda x: getattr(x, '_criticality', 0), reverse=True)
     critical_modules = [n.label for n in file_nodes[:5] if in_degree.get(n.id, 0) > 0]
 
-    # Hotspots (Bottom 5 by health_score)
     file_nodes.sort(key=lambda x: x.health_score)
     hotspots = [n.label for n in file_nodes[:5] if n.health_score < 100]
 
@@ -183,7 +193,8 @@ def build_graph(repo_root: str) -> GraphResponse:
         total_files=len(files), total_loc=total_loc, total_folders=len(folders),
         dead_files=dead_files, cyclic_nodes=list(cyclic_nodes), language_breakdown=lang_counts,
         most_imported=most_imported, largest_file=largest_file, fan_in=in_degree, fan_out=fan_out,
-        grade=grade, critical_modules=critical_modules, hotspots=hotspots, avg_loc_per_func=avg_loc_per_func
+        grade=grade, critical_modules=critical_modules, hotspots=hotspots, avg_loc_per_func=avg_loc_per_func,
+        architecture_layers=layer_counts, detailed_cycles=detailed_cycles
     )
 
     return GraphResponse(nodes=nodes, edges=edges, stats=stats)

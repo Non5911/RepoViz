@@ -184,16 +184,15 @@ async def ask_repository(req: AskReq):
     top_matches = [r["node"] for r in results[:5]]
     max_score = results[0]["score"] if results else 0
 
-    # --- UPGRADED: Strict RAG Grounding ---
     if not top_matches:
-        # Prevent hallucination entirely by bypassing the LLM if no files match
         return {
             "answer": "Not Found in current context. The exact keywords or concepts requested could not be confidently mapped to specific files in this repository. Please try a more specific search.", 
             "matches": [], 
             "confidence": 0
         }
 
-    context = ", ".join([f"{n.file_path} (Funcs: {n.function_count}, Classes: {n.class_count})" for n in top_matches])
+    # --- UPGRADED: Added Architecture Layer context to RAG ---
+    context = ", ".join([f"{n.file_path} (Layer: {getattr(n, 'architecture_layer', 'Unknown')}, Funcs: {n.function_count})" for n in top_matches])
     
     prompt = f"""
     User asks: '{req.query}'
@@ -226,31 +225,39 @@ async def architecture_report(req: AnalyzeReq):
 
     graph = GRAPH_CACHE[target]
     
-    # --- UPGRADED: Extracting Hyper-Specific Metrics for the Prompt ---
     dead_files_count = len([n for n in graph.nodes if getattr(n, 'is_dead', False)])
     god_files = [n.file_path for n in graph.nodes if n.node_type == "file" and getattr(n, 'fan_out', 0) > 15]
     
-    # Find the most complex file safely
     file_nodes = [n for n in graph.nodes if n.node_type == "file"]
     most_complex_file = max(file_nodes, key=lambda n: getattr(n, 'complexity', 0), default=None)
-    complex_file_str = f"{most_complex_file.file_path} (Complexity Score: {getattr(most_complex_file, 'complexity', 0)})" if most_complex_file else "None identified"
+    complex_file_str = f"{most_complex_file.file_path} (Complexity: {getattr(most_complex_file, 'complexity', 0)})" if most_complex_file else "None identified"
 
-    tree_lines = [f"{n.file_path} (LOC: {n.loc}, Complexity: {getattr(n, 'complexity', 0)})" for n in graph.nodes if n.node_type == "file"]
+    # --- UPGRADED: Formal Architecture Executive Summary Prompt ---
+    layers_dict = getattr(graph.stats, 'architecture_layers', {})
+    layers_str = ", ".join([f"{k}: {v} files" for k, v in layers_dict.items()]) if layers_dict else "Unknown"
+    
+    cycles_list = getattr(graph.stats, 'detailed_cycles', [])
+    cycles_str = "\n".join([" -> ".join(c) for c in cycles_list[:5]]) if cycles_list else "None detected"
+
+    tree_lines = [f"{n.file_path} (LOC: {n.loc}, Layer: {getattr(n, 'architecture_layer', 'Unknown')})" for n in file_nodes]
     compact_tree = "\n".join(tree_lines[:150]) 
     
     prompt = f"""
-    You are a strict Senior Software Architect. Analyze this repository structure and provide a highly specific, data-driven Architecture Report. 
-    Do NOT use generic filler text. You MUST reference the exact files, metrics, and anomalies provided below.
+    You are an elite Senior Systems Architect. Analyze this repository structure and provide a highly specific, data-driven Executive Architecture Report. 
+    Do NOT use generic filler text. You MUST reference the exact mathematical metrics, architectural layers, and anomalies provided below.
 
-    Format your response in Markdown with EXACTLY these 5 sections:
+    Format your response in Markdown with EXACTLY these 8 sections:
     
-    1. Repository Grade & Health (Analyze the overall grade: {graph.stats.grade})
-    2. Most Complex Component (Explain why {complex_file_str} is the heaviest component)
-    3. Core Modules (Analyze these specific core files: {', '.join(graph.stats.critical_modules) if graph.stats.critical_modules else 'None detected'})
-    4. Technical Debt & Risks (Address {len(graph.stats.cyclic_nodes)} cycles, {dead_files_count} dead files, and these God Files: {', '.join(god_files) if god_files else 'None detected'})
-    5. Refactoring Suggestions (Provide 2-3 specific actions based strictly on the anomalies above)
+    1. Repository Grade & Overall Health (Grade: {graph.stats.grade}, Total Files: {graph.stats.total_files})
+    2. Architecture Summary (Analyze this layer distribution: {layers_str})
+    3. Critical & Central Modules (Analyze these High-Centrality files: {', '.join(graph.stats.critical_modules) if graph.stats.critical_modules else 'None detected'})
+    4. Most Complex Component (Explain why {complex_file_str} is the heaviest component)
+    5. God Files (Files doing too much: {', '.join(god_files) if god_files else 'None detected'})
+    6. Dead Code (Isolated files: {dead_files_count} total)
+    7. Dependency Cycles (Address these exact routing cycles: {cycles_str})
+    8. Refactoring Suggestions (Provide 3 specific actions based strictly on the metrics above)
     
-    File Tree (with Code Metrics):
+    File Tree (with Layer Context):
     {compact_tree}
     """
     
