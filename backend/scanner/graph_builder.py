@@ -91,17 +91,27 @@ def build_graph(repo_root: str) -> GraphResponse:
     dead_files = []
     total_funcs = 0 
 
+    # --- UPGRADED: Add folder nodes AND structural edges ---
     for data in folders.values():
+        fid = data['id']
+        parent_id = data.get('parent_id')
+        
         nodes.append(Node(
-            id=data['id'], label=data['label'], file_path=data['file_path'], extension='',
+            id=fid, label=data['label'], file_path=data['file_path'], extension='',
             loc=0, complexity=0, health_score=100, language='folder', node_type='folder',
-            parent_id=data['parent_id'], child_count=data['child_count'],
+            parent_id=parent_id, child_count=data['child_count'],
             function_count=0, class_count=0
         ))
+        
+        # Link folder to its parent folder (ONLY for UI, not NetworkX)
+        if parent_id:
+            edge_counter += 1
+            edges.append(Edge(id=f"e{edge_counter}", source=parent_id, target=fid, edge_type="structure"))
 
     for fp, data in files.items():
         p_data = parsed[fp]
         fid = data['id']
+        parent_id = data.get('parent_id')
         health = compute_health_score(data['loc'], len(p_data['imports']), p_data['complexity'], p_data['is_entry'])
         
         is_dead = in_degree.get(fid, 0) == 0 and not p_data['is_entry']
@@ -116,12 +126,17 @@ def build_graph(repo_root: str) -> GraphResponse:
             id=fid, label=data['label'], file_path=fp, extension=data['extension'],
             loc=data['loc'], complexity=p_data['complexity'], health_score=health,
             language=data['language'], is_entry=p_data['is_entry'], is_dead=is_dead,
-            in_cycle=fid in cyclic_nodes, node_type='file', parent_id=data['parent_id'],
+            in_cycle=fid in cyclic_nodes, node_type='file', parent_id=parent_id,
             fan_in=in_degree.get(fid, 0),
             fan_out=fan_out.get(fid, 0),
             function_count=funcs,
             class_count=p_data.get('classes', 0)
         ))
+        
+        # --- UPGRADED: Link file to its parent folder ---
+        if parent_id:
+            edge_counter += 1
+            edges.append(Edge(id=f"e{edge_counter}", source=parent_id, target=fid, edge_type="structure"))
 
     most_imported = None
     if in_degree and max(in_degree.values()) > 0:

@@ -184,12 +184,27 @@ async def ask_repository(req: AskReq):
     top_matches = [r["node"] for r in results[:5]]
     max_score = results[0]["score"] if results else 0
 
-    # --- THE NEW AI SAFETY NET ---
-    if top_matches:
-        context = ", ".join([f"{n.file_path} (Funcs: {n.function_count}, Classes: {n.class_count})" for n in top_matches])
-        prompt = f"User asks: '{req.query}'. Relevant files: {context}. Give a clear, direct answer to the user's question explaining how these files handle it."
-    else:
-        prompt = f"User asks: '{req.query}'. No specific files in the repository matched the exact keywords. Provide a confident architectural answer based on general software engineering principles, assuming a standard code structure."
+    # --- UPGRADED: Strict RAG Grounding ---
+    if not top_matches:
+        # Prevent hallucination entirely by bypassing the LLM if no files match
+        return {
+            "answer": "Not Found in current context. The exact keywords or concepts requested could not be confidently mapped to specific files in this repository. Please try a more specific search.", 
+            "matches": [], 
+            "confidence": 0
+        }
+
+    context = ", ".join([f"{n.file_path} (Funcs: {n.function_count}, Classes: {n.class_count})" for n in top_matches])
+    
+    prompt = f"""
+    User asks: '{req.query}'
+    
+    Relevant Files Context: {context}
+    
+    RULES:
+    1. Answer ONLY using the provided Relevant Files Context.
+    2. Give a clear, direct answer explaining how these specific files relate to the query.
+    3. If the answer cannot be determined from these specific files, you MUST reply exactly with 'Not Found in current context.' Do NOT invent general software engineering answers.
+    """
 
     try:
         response = await ai_model.generate_content_async(prompt)
@@ -211,28 +226,29 @@ async def architecture_report(req: AnalyzeReq):
 
     graph = GRAPH_CACHE[target]
     
-    # Extract dead files safely
+    # --- UPGRADED: Extracting Hyper-Specific Metrics for the Prompt ---
     dead_files_count = len([n for n in graph.nodes if getattr(n, 'is_dead', False)])
+    god_files = [n.file_path for n in graph.nodes if n.node_type == "file" and getattr(n, 'fan_out', 0) > 15]
     
-    # Add complexity stats to the tree for the AI to analyze
+    # Find the most complex file safely
+    file_nodes = [n for n in graph.nodes if n.node_type == "file"]
+    most_complex_file = max(file_nodes, key=lambda n: getattr(n, 'complexity', 0), default=None)
+    complex_file_str = f"{most_complex_file.file_path} (Complexity Score: {getattr(most_complex_file, 'complexity', 0)})" if most_complex_file else "None identified"
+
     tree_lines = [f"{n.file_path} (LOC: {n.loc}, Complexity: {getattr(n, 'complexity', 0)})" for n in graph.nodes if n.node_type == "file"]
     compact_tree = "\n".join(tree_lines[:150]) 
     
-    # --- UPGRADED REPORT PROMPT ---
     prompt = f"""
-    Analyze this repository structure and provide a comprehensive AI Architecture Report.
-    Format your response in Markdown with EXACTLY these 6 sections:
+    You are a strict Senior Software Architect. Analyze this repository structure and provide a highly specific, data-driven Architecture Report. 
+    Do NOT use generic filler text. You MUST reference the exact files, metrics, and anomalies provided below.
+
+    Format your response in Markdown with EXACTLY these 5 sections:
     
-    1. Repository Purpose
-    2. Architecture Layers
-    3. Key Modules
-    4. Critical Dependencies
-    5. Technical Debt
-    6. Refactoring Opportunities
-    
-    Stats: Total Files: {graph.stats.total_files}, Grade: {graph.stats.grade}
-    Code Smells: {len(graph.stats.cyclic_nodes)} cycles detected, {dead_files_count} isolated/dead files.
-    Critical Modules: {', '.join(graph.stats.critical_modules)}
+    1. Repository Grade & Health (Analyze the overall grade: {graph.stats.grade})
+    2. Most Complex Component (Explain why {complex_file_str} is the heaviest component)
+    3. Core Modules (Analyze these specific core files: {', '.join(graph.stats.critical_modules) if graph.stats.critical_modules else 'None detected'})
+    4. Technical Debt & Risks (Address {len(graph.stats.cyclic_nodes)} cycles, {dead_files_count} dead files, and these God Files: {', '.join(god_files) if god_files else 'None detected'})
+    5. Refactoring Suggestions (Provide 2-3 specific actions based strictly on the anomalies above)
     
     File Tree (with Code Metrics):
     {compact_tree}
@@ -253,7 +269,6 @@ async def impact_explorer(req: ImpactReq):
         
     graph = GRAPH_CACHE[target]
     
-    # --- UPGRADED O(1) LOOKUP ---
     node_map = {n.id: n for n in graph.nodes}
     
     target_node = next((n for n in graph.nodes if n.file_path == req.file_path), None)
@@ -275,7 +290,6 @@ async def impact_explorer(req: ImpactReq):
                 visited.add(source_id)
                 queue.append((source_id, dist + 1))
                 
-                # O(1) lookup instead of O(V) scan
                 src_node = node_map.get(source_id)
                 if src_node:
                     affected_nodes.append({
