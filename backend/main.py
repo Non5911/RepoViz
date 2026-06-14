@@ -152,7 +152,7 @@ async def find_path(req: PathReq):
         path_labels = [next(n.label for n in graph.nodes if n.id == node_id) for node_id in path]
         return {"path": path_labels}
     except nx.NetworkXNoPath:
-        return {"path": [], "message": "No dependency path found."}
+        return {"path": [], "message": "No direct dependency path found."}
 
 @app.post("/api/ask")
 async def ask_repository(req: AskReq):
@@ -184,26 +184,58 @@ async def ask_repository(req: AskReq):
     top_matches = [r["node"] for r in results[:5]]
     max_score = results[0]["score"] if results else 0
 
+    # --- UPGRADED STEP 3: Contextual Edge Extraction & Strict Output Structuring ---
     if not top_matches:
-        return {
-            "answer": "Not Found in current context. The exact keywords or concepts requested could not be confidently mapped to specific files in this repository. Please try a more specific search.", 
-            "matches": [], 
-            "confidence": 0
-        }
-
-    # --- UPGRADED: Added Architecture Layer context to RAG ---
-    context = ", ".join([f"{n.file_path} (Layer: {getattr(n, 'architecture_layer', 'Unknown')}, Funcs: {n.function_count})" for n in top_matches])
-    
-    prompt = f"""
-    User asks: '{req.query}'
-    
-    Relevant Files Context: {context}
-    
-    RULES:
-    1. Answer ONLY using the provided Relevant Files Context.
-    2. Give a clear, direct answer explaining how these specific files relate to the query.
-    3. If the answer cannot be determined from these specific files, you MUST reply exactly with 'Not Found in current context.' Do NOT invent general software engineering answers.
-    """
+        compact_tree = "\n".join([f"{n.file_path} (Layer: {getattr(n, 'architecture_layer', 'Unknown')})" for n in graph.nodes if n.node_type == "file"][:50])
+        prompt = f"""
+        User asks: '{req.query}'
+        No specific file matched. Answer using this global repository context:
+        Critical Files: {', '.join(graph.stats.critical_modules)}
+        File Tree:
+        {compact_tree}
+        
+        RULES:
+        1. Give a direct answer based strictly on the architecture above.
+        2. Format your response strictly using markdown bullet points with headings like **Overview:** and **Relevant Modules:**.
+        3. If completely irrelevant to software engineering, say 'Not Found'.
+        """
+    else:
+        # Map node IDs to labels for human-readable dependencies
+        id_to_label = {n.id: n.label for n in graph.nodes}
+        context_parts = []
+        
+        for n in top_matches:
+            # Gather exactly what it imports and what imports it
+            deps = [id_to_label.get(e.target, "Unknown") for e in graph.edges if e.source == n.id and getattr(e, 'edge_type', 'internal') != "structure"]
+            used_by = [id_to_label.get(e.source, "Unknown") for e in graph.edges if e.target == n.id and getattr(e, 'edge_type', 'internal') != "structure"]
+            
+            context_parts.append(
+                f"File: {n.label} (Layer: {getattr(n, 'architecture_layer', 'Unknown')})\n"
+                f"Dependencies: {', '.join(deps) if deps else 'None'}\n"
+                f"Used By: {', '.join(used_by) if used_by else 'None'}"
+            )
+        
+        context = "\n\n".join(context_parts)
+        
+        prompt = f"""
+        User asks: '{req.query}'
+        
+        Relevant Files Context: 
+        {context}
+        
+        RULES:
+        1. Answer ONLY using the provided Relevant Files Context. Do NOT invent generic paragraphs.
+        2. Format your response strictly using markdown with these exact bulleted headings:
+           
+           **Core Purpose:**
+           - (1 sentence explanation)
+           
+           **Dependencies:**
+           - (List from context)
+           
+           **Used By:**
+           - (List from context)
+        """
 
     try:
         response = await ai_model.generate_content_async(prompt)
@@ -232,7 +264,6 @@ async def architecture_report(req: AnalyzeReq):
     most_complex_file = max(file_nodes, key=lambda n: getattr(n, 'complexity', 0), default=None)
     complex_file_str = f"{most_complex_file.file_path} (Complexity: {getattr(most_complex_file, 'complexity', 0)})" if most_complex_file else "None identified"
 
-    # --- UPGRADED: Formal Architecture Executive Summary Prompt ---
     layers_dict = getattr(graph.stats, 'architecture_layers', {})
     layers_str = ", ".join([f"{k}: {v} files" for k, v in layers_dict.items()]) if layers_dict else "Unknown"
     

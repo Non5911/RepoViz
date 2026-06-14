@@ -12,6 +12,7 @@ import {
 import '@xyflow/react/dist/style.css';
 import * as dagre from 'dagre';
 import ReactMarkdown from 'react-markdown';
+import { toPng } from 'html-to-image';
 import { analyzeRepo, explainFile, askRepo, getArchitectureReport, getSmells, getImpact } from '../../services/api';
 import FileNode from './FileNode';
 
@@ -59,6 +60,7 @@ export default function GraphCanvas() {
 
   const [explanation, setExplanation] = useState<string | null>(null);
   const [isExplaining, setIsExplaining] = useState(false);
+  const [isRefactoring, setIsRefactoring] = useState(false);
 
   const [isChatOpen, setIsChatOpen] = useState(false);
   const [chatQuery, setChatQuery] = useState('');
@@ -73,6 +75,8 @@ export default function GraphCanvas() {
   const [smellsData, setSmellsData] = useState<any>(null);
   const [isLoadingSmells, setIsLoadingSmells] = useState(false);
 
+  const [isStatsModalOpen, setIsStatsModalOpen] = useState(false);
+
   const [impactResults, setImpactResults] = useState<any[] | null>(null);
   const [isCalculatingImpact, setIsCalculatingImpact] = useState(false);
 
@@ -82,51 +86,67 @@ export default function GraphCanvas() {
   const [pathResult, setPathResult] = useState<any>(null);
   const [isFindingPath, setIsFindingPath] = useState(false);
 
+  const [heatmapMode, setHeatmapMode] = useState<'default'|'health'|'layer'>('default');
+
   const nodeTypes = useMemo(() => ({ fileNode: FileNode }), []);
 
   const filteredNodes = useMemo(() => {
-    const searchFiltered = searchTerm 
-      ? nodes.filter((node: any) => node.data.label.toLowerCase().includes(searchTerm.toLowerCase()))
-      : nodes;
-
     const pathLabels = pathResult?.path || [];
 
-    return searchFiltered.map((node: any) => {
+    return nodes.map((node: any) => {
       const isImpacted = impactResults 
         ? impactResults.some((r: any) => r.label === node.data.label) || node.id === selectedNode?.id
         : false;
       
       const inPath = pathLabels.includes(node.data.label);
+      const isDimmed = searchTerm ? !node.data.label.toLowerCase().includes(searchTerm.toLowerCase()) : false;
         
       return {
         ...node,
-        data: { ...node.data, isImpacted, inPath }
+        data: { ...node.data, isImpacted, inPath, isDimmed, heatmapMode } 
       };
     });
-  }, [nodes, searchTerm, impactResults, selectedNode, pathResult]);
+  }, [nodes, searchTerm, impactResults, selectedNode, pathResult, heatmapMode]);
+
+  // --- NEW: Search Match Counter ---
+  const matchCount = useMemo(() => {
+    if (!searchTerm) return 0;
+    return filteredNodes.filter((n: any) => !n.data.isDimmed).length;
+  }, [filteredNodes, searchTerm]);
 
   const renderedEdges = useMemo(() => {
-    if (!pathResult?.path || pathResult.path.length < 2) {
-      return edges.map((e: any) => ({ ...e, style: { stroke: '#475569', strokeWidth: 2 }, animated: false }));
-    }
+    const pathLabels = pathResult?.path || [];
+    const hasPath = pathLabels.length >= 2;
     
-    const pathLabels = pathResult.path;
     const labelToId: Record<string, string> = {};
     nodes.forEach((n: any) => { labelToId[n.data.label] = n.id; });
     
     const pathEdgeSet = new Set();
-    for (let i = 0; i < pathLabels.length - 1; i++) {
-      pathEdgeSet.add(`${labelToId[pathLabels[i]]}->${labelToId[pathLabels[i+1]]}`);
+    if (hasPath) {
+      for (let i = 0; i < pathLabels.length - 1; i++) {
+        pathEdgeSet.add(`${labelToId[pathLabels[i]]}->${labelToId[pathLabels[i+1]]}`);
+      }
     }
 
     return edges.map((e: any) => {
       const isPath = pathEdgeSet.has(`${e.source}->${e.target}`);
+      const isStructure = e.edge_type === "structure";
+
+      if (hasPath && !isPath) {
+        return { ...e, style: { stroke: '#1e293b', strokeWidth: 1, opacity: 0.1 }, animated: false };
+      }
+
+      if (isPath) {
+        return { ...e, animated: true, style: { stroke: '#38bdf8', strokeWidth: 4, filter: 'drop-shadow(0 0 8px #38bdf8)', zIndex: 100 } };
+      }
+
       return {
         ...e,
-        animated: isPath,
-        style: isPath 
-          ? { stroke: '#38bdf8', strokeWidth: 4, filter: 'drop-shadow(0 0 8px #38bdf8)', zIndex: 100 } 
-          : { stroke: '#1e293b', strokeWidth: 1, opacity: 0.2 }
+        animated: !isStructure,
+        style: isStructure 
+          ? { stroke: '#475569', strokeWidth: 2, strokeDasharray: '5,5' } 
+          : { stroke: '#06b6d4', strokeWidth: 1.5, opacity: 0.6 }, 
+        markerEnd: isStructure ? undefined : { type: MarkerType.ArrowClosed, color: '#06b6d4' }
       };
     });
   }, [edges, pathResult, nodes]);
@@ -169,16 +189,7 @@ export default function GraphCanvas() {
         };
       });
       
-      const rfEdges = data.edges.map((e: any) => ({
-        id: e.id,
-        source: e.source,
-        target: e.target,
-        animated: true,
-        style: { stroke: '#475569', strokeWidth: 2 },
-        markerEnd: { type: MarkerType.ArrowClosed, color: '#475569' },
-      }));
-
-      const { nodes: layoutedNodes, edges: layoutedEdges } = getLayoutedElements(rfNodes, rfEdges);
+      const { nodes: layoutedNodes, edges: layoutedEdges } = getLayoutedElements(rfNodes, data.edges);
       
       setNodes(layoutedNodes as any);
       setEdges(layoutedEdges as any);
@@ -198,11 +209,25 @@ export default function GraphCanvas() {
       const isFolder = selectedNode.data.node_type === 'folder' || selectedNode.data.language?.toUpperCase() === 'FOLDER';
       const level = isFolder ? 'folder' : 'file';
       const data = await explainFile(repoPath, selectedNode.data.file_path, level);
-      setExplanation(data.summary);
+      setExplanation(`**Explanation:**\n\n${data.summary}`);
     } catch (error) {
       setExplanation("Failed to fetch explanation.");
     } finally {
       setIsExplaining(false);
+    }
+  };
+
+  const handleRefactor = async () => {
+    if (!selectedNode || !repoPath) return;
+    setIsRefactoring(true);
+    setExplanation(null);
+    try {
+      const data = await explainFile(repoPath, selectedNode.data.file_path, 'refactor');
+      setExplanation(`**Refactoring Suggestions:**\n\n${data.summary}`);
+    } catch (error) {
+      setExplanation("Failed to fetch refactoring suggestions.");
+    } finally {
+      setIsRefactoring(false);
     }
   };
 
@@ -270,6 +295,17 @@ export default function GraphCanvas() {
     URL.revokeObjectURL(url);
   };
 
+  const downloadImage = () => {
+    const flowElement = document.querySelector('.react-flow') as HTMLElement;
+    if (!flowElement) return;
+    toPng(flowElement, { backgroundColor: '#0f172a' }).then((dataUrl) => {
+      const a = document.createElement('a');
+      a.setAttribute('download', 'architecture-diagram.png');
+      a.setAttribute('href', dataUrl);
+      a.click();
+    });
+  };
+
   const handleCheckSmells = async () => {
     if (!repoPath || nodes.length === 0) return alert("Please analyze a repo first!");
     setIsSmellsModalOpen(true);
@@ -314,63 +350,128 @@ export default function GraphCanvas() {
   const depPenalty = selectedNode ? Math.min((selectedNode.data.fan_out || 0) * 3, 30) : 0;
   const ccPenalty = selectedNode ? Math.min((selectedNode.data.complexity || 0) * 2, 30) : 0;
 
+  const riskLevel = impactResults ? (impactResults.length > 10 ? 'CRITICAL 🚨' : impactResults.length > 5 ? 'HIGH ⚠️' : 'LOW ✅') : '';
+  const riskColor = impactResults ? (impactResults.length > 10 ? '#ef4444' : impactResults.length > 5 ? '#f97316' : '#10b981') : '';
+
+  const graphDensity = fileNodesList.length > 1 ? (edges.length / (fileNodesList.length * (fileNodesList.length - 1))).toFixed(4) : "0";
+
   return (
-    <div style={{ width: '100vw', height: '100vh', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+    // --- NEW: Added margin/padding resets here to nuke browser defaults ---
+    <div style={{ margin: 0, padding: 0, width: '100vw', height: '100vh', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
       <div style={{ height: '80px', background: '#1e293b', display: 'flex', alignItems: 'center', padding: '0 20px', gap: '15px', zIndex: 1000, borderBottom: '1px solid #334155' }}>
         <input type="text" value={repoPath} onChange={(e) => setRepoPath(e.target.value)} placeholder="Enter absolute path" style={{ width: '350px', padding: '10px', borderRadius: '4px', border: '1px solid #475569', background: '#0f172a', color: 'white' }} />
         <button onClick={handleAnalyze} style={{ padding: '10px 20px', cursor: 'pointer', background: '#3b82f6', color: 'white', border: 'none', borderRadius: '4px', fontWeight: 'bold' }}>{loading ? 'Analyzing...' : 'Analyze Repo'}</button>
         <div style={{ width: '1px', height: '40px', background: '#475569', margin: '0 10px' }}></div>
-        <input type="text" value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} placeholder="Search files..." style={{ width: '250px', padding: '10px', borderRadius: '4px', border: '1px solid #475569', background: '#0f172a', color: 'white' }} />
+        
+        {/* --- NEW: Search Container with Match Counter --- */}
+        <div style={{ display: 'flex', flexDirection: 'column', position: 'relative' }}>
+          <input type="text" value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} placeholder="Search files..." style={{ width: '200px', padding: '10px', borderRadius: '4px', border: '1px solid #475569', background: '#0f172a', color: 'white' }} />
+          {searchTerm && <span style={{ position: 'absolute', top: '40px', left: '0', fontSize: '10px', color: '#94a3b8', background: '#1e293b', padding: '2px 4px', borderRadius: '0 0 4px 4px' }}>{matchCount} matches found</span>}
+        </div>
+        
+        <select value={heatmapMode} onChange={(e) => setHeatmapMode(e.target.value as any)} style={{ padding: '10px', borderRadius: '4px', background: '#0f172a', color: 'white', border: '1px solid #475569' }}>
+          <option value="default">View: Default</option>
+          <option value="layer">View: Architecture</option>
+          <option value="health">View: Health Heatmap</option>
+        </select>
+
         <div style={{ marginLeft: 'auto', display: 'flex', gap: '10px' }}>
-          <button onClick={handleCheckSmells} style={{ padding: '10px 15px', cursor: 'pointer', background: '#0f172a', color: '#fbbf24', border: '1px solid #fbbf24', borderRadius: '4px', fontWeight: 'bold', transition: 'all 0.2s' }}>🩺 Health Check</button>
-          
-          {/* INSTANT RESET APPLIED HERE */}
+          <button onClick={downloadImage} style={{ padding: '10px 15px', cursor: 'pointer', background: '#0f172a', color: '#e2e8f0', border: '1px solid #475569', borderRadius: '4px', fontWeight: 'bold', transition: 'all 0.2s' }}>📸 Export</button>
+          <button onClick={() => setIsStatsModalOpen(true)} style={{ padding: '10px 15px', cursor: 'pointer', background: '#0f172a', color: '#c084fc', border: '1px solid #c084fc', borderRadius: '4px', fontWeight: 'bold', transition: 'all 0.2s' }}>📊 Stats</button>
+          <button onClick={handleCheckSmells} style={{ padding: '10px 15px', cursor: 'pointer', background: '#0f172a', color: '#fbbf24', border: '1px solid #fbbf24', borderRadius: '4px', fontWeight: 'bold', transition: 'all 0.2s' }}>🩺 Health</button>
           <button onClick={() => { setIsPathExplorerOpen(!isPathExplorerOpen); if (isPathExplorerOpen) setPathResult(null); }} style={{ padding: '10px 15px', cursor: 'pointer', background: isPathExplorerOpen ? '#0284c7' : '#0f172a', color: '#38bdf8', border: '1px solid #38bdf8', borderRadius: '4px', fontWeight: 'bold', transition: 'all 0.2s' }}>🛣️ Path Explorer</button>
-          
           <button onClick={handleGenerateReport} style={{ padding: '10px 15px', cursor: 'pointer', background: '#0f172a', color: '#10b981', border: '1px solid #10b981', borderRadius: '4px', fontWeight: 'bold', transition: 'all 0.2s' }}>📄 Report</button>
-          <button onClick={() => setIsChatOpen(!isChatOpen)} style={{ padding: '10px 15px', cursor: 'pointer', background: isChatOpen ? '#4c1d95' : 'transparent', color: '#a78bfa', border: '1px solid #a78bfa', borderRadius: '4px', fontWeight: 'bold', transition: 'all 0.2s' }}>💬 Ask AI</button>
+          <button onClick={() => setIsChatOpen(!isChatOpen)} style={{ padding: '10px 15px', cursor: 'pointer', background: isChatOpen ? '#4c1d95' : 'transparent', color: '#a78bfa', border: '1px solid #a78bfa', borderRadius: '4px', fontWeight: 'bold', transition: 'all 0.2s' }}>💬 AI</button>
         </div>
       </div>
 
       <div style={{ flexGrow: 1, position: 'relative', display: 'flex', background: '#0f172a' }}>
         
         <div style={{ flexGrow: 1, position: 'relative' }}>
-          <ReactFlow nodes={filteredNodes as any} edges={renderedEdges as any} nodeTypes={nodeTypes} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onConnect={onConnect} onNodeClick={onNodeClick} fitView fitViewOptions={{ padding: 0.15 }} colorMode="dark">
-            <Background color="#334155" /> <Controls style={{ background: '#1e293b', fill: 'white' }} /> <MiniMap style={{ background: '#1e293b' }} nodeColor="#3b82f6" maskColor="rgba(15, 23, 42, 0.8)" />
+          {/* --- NEW: Added minZoom={0.05} to allow infinite zoom out --- */}
+          <ReactFlow nodes={filteredNodes as any} edges={renderedEdges as any} nodeTypes={nodeTypes} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onConnect={onConnect} onNodeClick={onNodeClick} fitView fitViewOptions={{ padding: 0.15 }} minZoom={0.05} colorMode="dark">
+            <Background color="#1e293b" /> <Controls style={{ background: '#1e293b', fill: 'white' }} /> <MiniMap style={{ background: '#1e293b' }} nodeColor="#3b82f6" maskColor="rgba(15, 23, 42, 0.8)" />
           </ReactFlow>
 
           {repoStats && (
             <div style={{ position: 'absolute', top: '20px', left: '20px', background: 'rgba(15, 23, 42, 0.95)', padding: '20px', borderRadius: '12px', border: `1px solid #334155`, zIndex: 10, backdropFilter: 'blur(8px)', color: '#f8fafc', boxShadow: `0 10px 25px -5px rgba(0,0,0,0.5)`, minWidth: '320px' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid #334155', paddingBottom: '15px', marginBottom: '15px' }}>
                 <div>
-                  <div style={{ fontSize: '11px', color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '1px' }}>System Grade</div>
-                  <div style={{ fontSize: '42px', fontWeight: '900', color: repoStats.grade.includes('A') ? '#10b981' : (repoStats.grade.includes('B') ? '#3b82f6' : '#ef4444') }}>{repoStats.grade}</div>
+                  <div style={{ fontSize: '11px', color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '1px' }}>Codebase Grade</div>
+                  <div style={{ fontSize: '38px', fontWeight: '900', color: repoStats.grade.includes('A') ? '#10b981' : (repoStats.grade.includes('B') ? '#3b82f6' : '#ef4444') }}>{repoStats.grade}</div>
                 </div>
-                <div style={{ textAlign: 'right' }}>
-                    <div style={{ fontSize: '11px', color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '1px' }}>Total Files</div>
-                    <div style={{ fontSize: '24px', fontWeight: 'bold' }}>{repoStats.total_files}</div>
+                <div style={{ textAlign: 'right', display: 'flex', flexDirection: 'column', gap: '5px' }}>
+                    <div style={{ fontSize: '13px' }}><span style={{ color: '#94a3b8'}}>Files:</span> <b>{repoStats.total_files}</b></div>
+                    <div style={{ fontSize: '13px' }}><span style={{ color: '#94a3b8'}}>Cycles:</span> <b style={{ color: repoStats.detailed_cycles.length > 0 ? '#ef4444' : '#10b981' }}>{repoStats.detailed_cycles.length}</b></div>
+                    <div style={{ fontSize: '13px' }}><span style={{ color: '#94a3b8'}}>Dead:</span> <b style={{ color: repoStats.dead_files.length > 0 ? '#eab308' : '#10b981' }}>{repoStats.dead_files.length}</b></div>
                 </div>
               </div>
 
               <div style={{ marginBottom: '15px' }}>
-                <div style={{ fontSize: '11px', color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '1px', marginBottom: '5px' }}>🚨 Top Technical Debt</div>
-                {repoStats.hotspots.length > 0 ? repoStats.hotspots.slice(0,3).map((h: string, i: number) => <div key={i} style={{ fontSize: '13px', color: '#ef4444' }}>• {h}</div>) : <div style={{ fontSize: '13px', color: '#10b981' }}>None detected</div>}
+                <div style={{ fontSize: '11px', color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '1px', marginBottom: '5px' }}>⭐ Top Modules (Centrality)</div>
+                {repoStats.critical_modules.length > 0 ? repoStats.critical_modules.slice(0,3).map((c: string, i: number) => <div key={i} style={{ fontSize: '13px', color: '#a78bfa' }}>• {c}</div>) : <div style={{ fontSize: '13px', color: '#64748b' }}>None detected</div>}
               </div>
 
               <div>
-                <div style={{ fontSize: '11px', color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '1px', marginBottom: '5px' }}>⭐ Critical Core Modules</div>
-                {repoStats.critical_modules.length > 0 ? repoStats.critical_modules.slice(0,3).map((c: string, i: number) => <div key={i} style={{ fontSize: '13px', color: '#a78bfa' }}>• {c}</div>) : <div style={{ fontSize: '13px', color: '#64748b' }}>None detected</div>}
+                <div style={{ fontSize: '11px', color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '1px', marginBottom: '5px' }}>🚨 Refactoring Hotspots</div>
+                {repoStats.hotspots.length > 0 ? repoStats.hotspots.slice(0,3).map((h: string, i: number) => <div key={i} style={{ fontSize: '13px', color: '#ef4444' }}>• {h}</div>) : <div style={{ fontSize: '13px', color: '#10b981' }}>None detected</div>}
+              </div>
+            </div>
+          )}
+
+          {/* --- NEW: The Floating Clarity Legend --- */}
+          {nodes.length > 0 && (
+            <div style={{ position: 'absolute', bottom: '20px', left: '20px', background: 'rgba(15, 23, 42, 0.95)', padding: '15px', borderRadius: '8px', border: `1px solid #334155`, zIndex: 10, backdropFilter: 'blur(8px)', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              <div style={{ fontSize: '10px', color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '1px', marginBottom: '2px' }}>Architecture Legend</div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', fontSize: '12px', color: '#e2e8f0' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}><div style={{ width: '8px', height: '8px', background: '#3b82f6', borderRadius: '2px' }}></div>API / Presentation</div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}><div style={{ width: '8px', height: '8px', background: '#a855f7', borderRadius: '2px' }}></div>Data / Storage</div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}><div style={{ width: '8px', height: '8px', background: '#10b981', borderRadius: '2px' }}></div>Business Core</div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}><div style={{ width: '8px', height: '8px', background: '#f97316', borderRadius: '2px' }}></div>Infrastructure</div>
+              </div>
+              <div style={{ width: '100%', height: '1px', background: '#334155', margin: '4px 0' }}></div>
+              <div style={{ fontSize: '10px', color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '1px', marginBottom: '2px' }}>Edge Types</div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '12px', color: '#e2e8f0' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}><div style={{ width: '20px', height: '2px', background: '#06b6d4' }}></div>Direct Dependency</div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}><div style={{ width: '20px', height: '2px', borderTop: '2px dashed #475569' }}></div>Folder Structure</div>
               </div>
             </div>
           )}
         </div>
 
+        {isStatsModalOpen && (
+          <div style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', background: 'rgba(15, 23, 42, 0.85)', zIndex: 3000, display: 'flex', justifyContent: 'center', alignItems: 'center', backdropFilter: 'blur(4px)' }}>
+            <div style={{ width: '400px', background: '#1e293b', borderRadius: '12px', border: '1px solid #334155', display: 'flex', flexDirection: 'column', boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.5)' }}>
+              <div style={{ padding: '20px', borderBottom: '1px solid #334155', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <h2 style={{ margin: 0, color: '#c084fc', display: 'flex', alignItems: 'center', gap: '10px', fontSize: '18px' }}>📊 Graph Theory Metrics</h2>
+                <button onClick={() => setIsStatsModalOpen(false)} style={{ background: 'none', border: 'none', color: '#94a3b8', fontSize: '20px', cursor: 'pointer' }}>✕</button>
+              </div>
+              <div style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: '15px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', background: '#0f172a', padding: '15px', borderRadius: '8px' }}>
+                  <span style={{ color: '#94a3b8' }}>Nodes ($|V|$)</span>
+                  <span style={{ fontWeight: 'bold', color: '#e2e8f0' }}>{nodes.length}</span>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', background: '#0f172a', padding: '15px', borderRadius: '8px' }}>
+                  <span style={{ color: '#94a3b8' }}>Dependency Edges ($|E|$)</span>
+                  <span style={{ fontWeight: 'bold', color: '#e2e8f0' }}>{edges.filter((e: any) => e.edge_type !== 'structure').length}</span>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', background: '#0f172a', padding: '15px', borderRadius: '8px' }}>
+                  <span style={{ color: '#94a3b8' }}>Structural Edges</span>
+                  <span style={{ fontWeight: 'bold', color: '#e2e8f0' }}>{edges.filter((e: any) => e.edge_type === 'structure').length}</span>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', background: '#0f172a', padding: '15px', borderRadius: '8px' }}>
+                  <span style={{ color: '#94a3b8' }}>Graph Density</span>
+                  <span style={{ fontWeight: 'bold', color: '#38bdf8' }}>{graphDensity}</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
         {isPathExplorerOpen && (
           <div style={{ position: 'absolute', top: '20px', right: '400px', width: '350px', background: '#1e293b', borderRadius: '12px', boxShadow: '0 10px 25px rgba(0,0,0,0.5)', display: 'flex', flexDirection: 'column', zIndex: 60, border: '1px solid #334155', overflow: 'hidden' }}>
             <div style={{ padding: '15px', background: '#0f172a', borderBottom: '1px solid #334155', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <h3 style={{ margin: 0, color: '#38bdf8', fontSize: '16px', display: 'flex', alignItems: 'center', gap: '8px' }}>🛣️ Path Explorer</h3>
-              
-              {/* INSTANT RESET APPLIED HERE */}
               <button onClick={() => { setIsPathExplorerOpen(false); setPathResult(null); setPathSource(''); setPathTarget(''); }} style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: '16px' }}>✕</button>
             </div>
             
@@ -402,7 +503,11 @@ export default function GraphCanvas() {
 
               {pathResult && (
                 <div style={{ background: '#0f172a', padding: '15px', borderRadius: '6px', border: '1px solid #334155', marginTop: '5px' }}>
-                  <h4 style={{ margin: '0 0 10px 0', color: '#e2e8f0', fontSize: '14px' }}>Routing Result:</h4>
+                  {/* --- NEW: Path Meta-data Tags --- */}
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+                      <h4 style={{ margin: 0, color: '#e2e8f0', fontSize: '14px' }}>Routing Result</h4>
+                      {pathResult.path && pathResult.path.length > 0 && <span style={{ fontSize: '11px', background: '#1e293b', color: '#38bdf8', padding: '2px 6px', borderRadius: '4px' }}>Length: {pathResult.path.length - 1}</span>}
+                  </div>
                   {pathResult.path && pathResult.path.length > 0 ? (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '5px', color: '#38bdf8', fontSize: '14px', fontFamily: 'monospace' }}>
                       {pathResult.path.map((nodeLabel: string, idx: number) => (
@@ -447,6 +552,15 @@ export default function GraphCanvas() {
             <div style={{ width: '800px', height: '80%', background: '#1e293b', borderRadius: '12px', border: '1px solid #334155', display: 'flex', flexDirection: 'column', boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.5)' }}>
               <div style={{ padding: '20px', borderBottom: '1px solid #334155', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <h2 style={{ margin: 0, color: '#fbbf24', display: 'flex', alignItems: 'center', gap: '10px' }}>🩺 Repository Health Check</h2>
+                
+                {/* --- NEW: Severity Badges in Header --- */}
+                {smellsData && (
+                    <div style={{ display: 'flex', gap: '10px', marginLeft: '20px' }}>
+                        <span style={{ background: '#450a0a', color: '#ef4444', border: '1px solid #7f1d1d', padding: '4px 8px', borderRadius: '4px', fontSize: '12px', fontWeight: 'bold' }}>Critical: {smellsData.god_files.length}</span>
+                        <span style={{ background: '#422006', color: '#f97316', border: '1px solid #7c2d12', padding: '4px 8px', borderRadius: '4px', fontSize: '12px', fontWeight: 'bold' }}>Warnings: {smellsData.complex_files.length}</span>
+                    </div>
+                )}
+                <div style={{ flexGrow: 1 }}></div>
                 <button onClick={() => setIsSmellsModalOpen(false)} style={{ background: 'none', border: 'none', color: '#94a3b8', fontSize: '20px', cursor: 'pointer' }}>✕</button>
               </div>
               <div style={{ flexGrow: 1, padding: '20px', overflowY: 'auto' }}>
@@ -510,8 +624,6 @@ export default function GraphCanvas() {
           <div style={{ width: '350px', background: '#1e293b', borderLeft: '1px solid #334155', padding: '20px', color: '#f8fafc', display: 'flex', flexDirection: 'column', gap: '15px', boxShadow: '-4px 0 15px rgba(0,0,0,0.3)', zIndex: 10, overflowY: 'auto' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <h2 style={{ margin: 0, fontSize: '18px', color: '#e2e8f0' }}>Details</h2>
-              
-              {/* INSTANT RESET APPLIED HERE */}
               <button onClick={() => { setSelectedNode(null); setImpactResults(null); setExplanation(null); }} style={{ background: 'transparent', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: '16px' }}>✕</button>
             </div>
             <hr style={{ borderColor: '#334155', width: '100%' }} />
@@ -551,7 +663,10 @@ export default function GraphCanvas() {
 
                 {impactResults && (
                   <div style={{ background: '#450a0a', padding: '15px', borderRadius: '6px', border: '1px solid #7f1d1d', marginTop: '10px' }}>
-                    <h3 style={{ margin: '0 0 10px 0', fontSize: '13px', color: '#fca5a5', textTransform: 'uppercase' }}>⚠️ Impacted Files ({impactResults.length})</h3>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+                        <h3 style={{ margin: 0, fontSize: '13px', color: '#fca5a5', textTransform: 'uppercase' }}>⚠️ Impacted ({impactResults.length})</h3>
+                        <span style={{ fontSize: '11px', fontWeight: 'bold', color: riskColor, background: 'rgba(0,0,0,0.3)', padding: '2px 6px', borderRadius: '4px' }}>Risk: {riskLevel}</span>
+                    </div>
                     {impactResults.length === 0 ? (
                       <span style={{ fontSize: '13px', color: '#f87171' }}>No dependents found. Safe to modify!</span>
                     ) : (
@@ -567,13 +682,20 @@ export default function GraphCanvas() {
             {explanation && (
               <div style={{ background: '#1e1b4b', padding: '15px', borderRadius: '6px', border: '1px solid #4c1d95', marginTop: '10px', color: '#e2e8f0', fontSize: '14px', lineHeight: '1.5' }}>
                 <h3 style={{ margin: '0 0 10px 0', fontSize: '13px', color: '#a78bfa', textTransform: 'uppercase', display: 'flex', alignItems: 'center', gap: '5px' }}>✨ AI Analysis</h3>
-                {explanation}
+                <ReactMarkdown>{explanation}</ReactMarkdown>
               </div>
             )}
 
-            <button onClick={handleExplain} disabled={isExplaining} style={{ marginTop: 'auto', padding: '12px', background: isExplaining ? '#475569' : 'linear-gradient(135deg, #8b5cf6 0%, #6366f1 100%)', color: 'white', border: 'none', borderRadius: '6px', fontWeight: 'bold', cursor: isExplaining ? 'not-allowed' : 'pointer', boxShadow: '0 4px 6px -1px rgba(0, 0, 0, 0.1)' }}>
-              {isExplaining ? '✨ Analyzing...' : '✨ Explain with AI'}
-            </button>
+            <div style={{ display: 'flex', gap: '10px', marginTop: 'auto' }}>
+                <button onClick={handleExplain} disabled={isExplaining || isRefactoring} style={{ flex: 1, padding: '12px', background: isExplaining ? '#475569' : 'linear-gradient(135deg, #8b5cf6 0%, #6366f1 100%)', color: 'white', border: 'none', borderRadius: '6px', fontWeight: 'bold', cursor: (isExplaining || isRefactoring) ? 'not-allowed' : 'pointer', boxShadow: '0 4px 6px -1px rgba(0, 0, 0, 0.1)', fontSize: '13px' }}>
+                  {isExplaining ? '✨...' : '✨ Explain AI'}
+                </button>
+                {!isFolder && (
+                    <button onClick={handleRefactor} disabled={isExplaining || isRefactoring} style={{ flex: 1, padding: '12px', background: isRefactoring ? '#475569' : '#0f172a', color: '#10b981', border: '1px solid #10b981', borderRadius: '6px', fontWeight: 'bold', cursor: (isExplaining || isRefactoring) ? 'not-allowed' : 'pointer', fontSize: '13px' }}>
+                    {isRefactoring ? '🛠️...' : '🛠️ Refactor'}
+                    </button>
+                )}
+            </div>
           </div>
         )}
       </div>
