@@ -3,6 +3,11 @@
 RepoViz is an AI-powered developer tool that parses local Git repositories and produces an interactive, visual map of folder structures, inter-file dependencies, and code complexity metrics. Instead of manually tracing imports across dozens of files, you paste a path and instantly see how every module connects — with AI explanations, health scores, and refactoring suggestions on demand.
 
 ---
+## Demo Video
+
+▶️ [Watch the Demo on Google Drive](https://drive.google.com/file/d/1dWuVX0PmKjuHSjo5nDgmt3M0otjwq3sx/view?usp=sharing)
+
+---
 
 ## Features
 
