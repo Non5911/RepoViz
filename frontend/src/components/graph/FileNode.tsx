@@ -3,7 +3,7 @@ import { Handle, Position } from '@xyflow/react';
 export default function FileNode({ data }: any) {
   const isFolder = data.node_type === 'folder' || data.language?.toUpperCase() === 'FOLDER';
   
-  // --- NEW: Extracting heatmapMode from the new canvas state ---
+  // Extracting heatmapMode from the new canvas state 
   const { isImpacted, inPath, isDimmed, architecture_layer, heatmapMode } = data;
   
   // Architecture Layer Colors
@@ -28,7 +28,7 @@ export default function FileNode({ data }: any) {
   if (isImpacted) boxShadow = `0 0 20px -2px rgba(239, 68, 68, 0.8)`;
   if (inPath) boxShadow = `0 0 20px 2px rgba(56, 189, 248, 0.8)`; 
 
-  // --- UPGRADED: Dynamic Background Heatmaps ---
+  // Dynamic Background Heatmaps 
   let background = '#1e293b'; // Default dark mode background
   if (heatmapMode === 'layer') background = layerColor + '30'; // Tinted layer color
   if (heatmapMode === 'health') background = (data.healthColor || '#64748b') + '30'; // Tinted health color

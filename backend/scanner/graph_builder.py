@@ -13,7 +13,7 @@ def compute_health_score(loc: int, dep_count: int, complexity: int, is_entry: bo
         health = max(health, 60)
     return health
 
-# --- NEW: Architecture Layer Heuristic ---
+# Architecture Layer Heuristic 
 def detect_layer(file_path: str) -> str:
     fp_lower = file_path.lower()
     if any(x in fp_lower for x in ['api', 'route', 'controller', 'view', 'ui', 'component', 'frontend', 'app.py', 'main.py', 'index']):
@@ -96,7 +96,7 @@ def build_graph(repo_root: str) -> GraphResponse:
                 in_degree[target_id] = in_degree.get(target_id, 0) + 1
                 seen_targets.add(target_id)
 
-    # --- UPGRADED: Extract Exact Cycle Paths ---
+    # Extract Exact Cycle Paths 
     raw_cycles = list(nx.simple_cycles(G))
     cyclic_nodes = {node for cycle in raw_cycles for node in cycle}
     detailed_cycles = [[id_to_label.get(nid, nid) for nid in c] for c in raw_cycles[:15]] # Limit to 15 to avoid massive payloads
@@ -169,7 +169,7 @@ def build_graph(repo_root: str) -> GraphResponse:
     elif avg_health >= 60: grade = "C"
     else: grade = "F"
 
-    # --- UPGRADED: Formal Betweenness Centrality ---
+    # Formal Betweenness Centrality 
     try:
         betweenness = nx.betweenness_centrality(G)
     except Exception:

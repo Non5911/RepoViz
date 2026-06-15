@@ -18,10 +18,8 @@ class Node(BaseModel):
     child_count: Optional[int] = None
     fan_in: int = 0
     fan_out: int = 0
-    # AST Counters 
     function_count: int = 0
-    class_count: int = 0
-    # --- UPGRADES ---
+    class_count: int = 0 
     architecture_layer: str = "Unknown"
     centrality: float = 0.0
 
@@ -47,11 +45,8 @@ class RepoStats(BaseModel):
     critical_modules: List[str] = []
     hotspots: List[str] = []
     avg_loc_per_func: int = 0 
-    # --- UPGRADES ---
     architecture_layers: Dict[str, int] = {}
     detailed_cycles: List[List[str]] = []
-
-# --- MISSING ---
 class GraphResponse(BaseModel):
     nodes: List[Node]
     edges: List[Edge]

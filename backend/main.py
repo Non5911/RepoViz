@@ -100,6 +100,8 @@ async def explain(req: ExplainReq):
         response = await ai_model.generate_content_async(prompt)
         summary = response.text
     except Exception as e:
+        # Logs the exact Gemini Error 
+        print(f"\n🚨 GEMINI API ERROR: {str(e)}\n")
         raise HTTPException(status_code=500, detail=f"AI API Error: {str(e)}")
     
     set_cached(cache_key, summary)
@@ -184,7 +186,6 @@ async def ask_repository(req: AskReq):
     top_matches = [r["node"] for r in results[:5]]
     max_score = results[0]["score"] if results else 0
 
-    # --- UPGRADED STEP 3: Contextual Edge Extraction & Strict Output Structuring ---
     if not top_matches:
         compact_tree = "\n".join([f"{n.file_path} (Layer: {getattr(n, 'architecture_layer', 'Unknown')})" for n in graph.nodes if n.node_type == "file"][:50])
         prompt = f"""
@@ -200,12 +201,10 @@ async def ask_repository(req: AskReq):
         3. If completely irrelevant to software engineering, say 'Not Found'.
         """
     else:
-        # Map node IDs to labels for human-readable dependencies
         id_to_label = {n.id: n.label for n in graph.nodes}
         context_parts = []
         
         for n in top_matches:
-            # Gather exactly what it imports and what imports it
             deps = [id_to_label.get(e.target, "Unknown") for e in graph.edges if e.source == n.id and getattr(e, 'edge_type', 'internal') != "structure"]
             used_by = [id_to_label.get(e.source, "Unknown") for e in graph.edges if e.target == n.id and getattr(e, 'edge_type', 'internal') != "structure"]
             

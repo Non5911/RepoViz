@@ -170,7 +170,10 @@ export default function GraphCanvas() {
         let healthScore = 100;
 
         if (n.node_type !== 'folder') {
-          healthScore = Math.max(0, 100 - (n.complexity || 0) * 2);
+          const locPen = Math.min(Math.floor((n.loc || 0) / 15), 40);
+          const depPen = Math.min((n.fan_out || 0) * 3, 30);
+          const ccPen = Math.min((n.complexity || 0) * 2, 30);
+          healthScore = Math.max(0, 100 - locPen - depPen - ccPen);
           if (healthScore >= 80) healthColor = '#10b981'; 
           else if (healthScore >= 60) healthColor = '#eab308'; 
           else healthColor = '#ef4444'; 
@@ -382,7 +385,8 @@ export default function GraphCanvas() {
         </div>
       </div>
 
-      <div style={{ flexGrow: 1, position: 'relative', display: 'flex', background: '#0f172a' }}>
+      {/* Added overflow: 'hidden' to the main content wrapper */}
+      <div style={{ flexGrow: 1, position: 'relative', display: 'flex', background: '#0f172a', overflow: 'hidden' }}>
         
         <div style={{ flexGrow: 1, position: 'relative' }}>
           <ReactFlow nodes={filteredNodes as any} edges={renderedEdges as any} nodeTypes={nodeTypes} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onConnect={onConnect} onNodeClick={onNodeClick} fitView fitViewOptions={{ padding: 0.15 }} minZoom={0.05} colorMode="dark">
@@ -616,83 +620,88 @@ export default function GraphCanvas() {
         )}
 
         {selectedNode && (
-          <div style={{ width: '350px', minWidth: '350px', height: '100%', boxSizing: 'border-box', background: '#1e293b', borderLeft: '1px solid #334155', padding: '20px', color: '#f8fafc', display: 'flex', flexDirection: 'column', gap: '15px', boxShadow: '-4px 0 15px rgba(0,0,0,0.3)', zIndex: 10, overflowY: 'auto' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexShrink: 0 }}>
-              <h2 style={{ margin: 0, fontSize: '18px', color: '#e2e8f0' }}>Details</h2>
-              <button onClick={() => { setSelectedNode(null); setImpactResults(null); setExplanation(null); }} style={{ background: 'transparent', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: '16px' }}>✕</button>
-            </div>
-            <hr style={{ borderColor: '#334155', width: '100%', flexShrink: 0 }} />
-            <div style={{ flexShrink: 0 }}>
-              <label style={{ color: '#94a3b8', fontSize: '12px', textTransform: 'uppercase' }}>{isFolder ? 'Folder Name' : 'File Name'}</label>
-              <div style={{ fontSize: '16px', fontWeight: 'bold', wordBreak: 'break-all' }}>{selectedNode.data.label}</div>
-            </div>
-            <div style={{ flexShrink: 0 }}>
-              <label style={{ color: '#94a3b8', fontSize: '12px', textTransform: 'uppercase' }}>Architecture Layer</label>
-              <div style={{ fontSize: '14px', fontWeight: 'bold', color: '#38bdf8', marginTop: '5px' }}>{selectedNode.data.architecture_layer || 'Unknown'}</div>
-            </div>
+          <div style={{ width: '350px', minWidth: '350px', height: '100%', boxSizing: 'border-box', background: '#1e293b', borderLeft: '1px solid #334155', display: 'flex', flexDirection: 'column', boxShadow: '-4px 0 15px rgba(0,0,0,0.3)', zIndex: 10 }}>
             
-            {isFolder ? (
-              <div style={{ background: '#0f172a', padding: '15px', borderRadius: '6px', border: '1px solid #334155', marginTop: '10px', flexShrink: 0 }}>
-                <h3 style={{ margin: '0 0 15px 0', fontSize: '14px', color: '#cbd5e1', textTransform: 'uppercase' }}>Directory Info</h3>
-                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px', fontSize: '14px' }}><span style={{ color: '#94a3b8' }}>Type:</span><span style={{ fontWeight: 'bold', color: '#3b82f6' }}>Folder</span></div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '14px' }}><span style={{ color: '#94a3b8' }}>Contains:</span><span style={{ fontWeight: 'bold' }}>{selectedNode.data.child_count || 0} Items</span></div>
+            <div style={{ padding: '20px 20px 10px 20px', flexShrink: 0, borderBottom: '1px solid #334155' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '15px' }}>
+                <h2 style={{ margin: 0, fontSize: '18px', color: '#e2e8f0' }}>Details</h2>
+                <button onClick={() => { setSelectedNode(null); setImpactResults(null); setExplanation(null); }} style={{ background: 'transparent', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: '16px' }}>✕</button>
               </div>
-            ) : (
-              <>
-                <div style={{ background: '#0f172a', padding: '15px', borderRadius: '6px', border: '1px solid #334155', marginTop: '10px', flexShrink: 0 }}>
-                  <h3 style={{ margin: '0 0 10px 0', fontSize: '13px', color: '#cbd5e1', textTransform: 'uppercase' }}>Transparent Health Score</h3>
-                  <div style={{ fontSize: '13px' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '5px' }}><span>Base:</span> <span style={{ color: '#10b981' }}>100</span></div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '5px' }}><span>Size Penalty ({selectedNode.data.loc} lines):</span> <span style={{ color: '#ef4444' }}>-{locPenalty}</span></div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '5px' }}><span>Coupling ({selectedNode.data.fan_out} imports):</span> <span style={{ color: '#ef4444' }}>-{depPenalty}</span></div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px' }}><span>Complexity (CC {selectedNode.data.complexity}):</span> <span style={{ color: '#ef4444' }}>-{ccPenalty}</span></div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 'bold', borderTop: '1px solid #334155', paddingTop: '5px' }}><span>Final Score:</span> <span style={{ color: selectedNode.data.healthColor }}>{selectedNode.data.healthScore}/100</span></div>
-                  </div>
-                </div>
+              <div>
+                <label style={{ color: '#94a3b8', fontSize: '12px', textTransform: 'uppercase' }}>{isFolder ? 'Folder Name' : 'File Name'}</label>
+                <div style={{ fontSize: '16px', fontWeight: 'bold', color: '#f8fafc', wordBreak: 'break-all' }}>{selectedNode.data.label}</div>
+              </div>
+              <div style={{ marginTop: '10px' }}>
+                <label style={{ color: '#94a3b8', fontSize: '12px', textTransform: 'uppercase' }}>Architecture Layer</label>
+                <div style={{ fontSize: '14px', fontWeight: 'bold', color: '#38bdf8', marginTop: '2px' }}>{selectedNode.data.architecture_layer || 'Unknown'}</div>
+              </div>
+            </div>
 
-                <div style={{ marginTop: '10px', flexShrink: 0 }}>
-                  <button onClick={handleImpactAnalysis} disabled={isCalculatingImpact} style={{ width: '100%', padding: '10px', background: isCalculatingImpact ? '#475569' : '#ef4444', color: 'white', border: 'none', borderRadius: '6px', fontWeight: 'bold', cursor: isCalculatingImpact ? 'not-allowed' : 'pointer' }}>
-                    {isCalculatingImpact ? '💥 Calculating...' : '💥 Analyze Blast Radius'}
-                  </button>
+            {/* Added minHeight: 0 to force flexbox scrolling to work */}
+            <div style={{ flex: 1, overflowY: 'auto', padding: '20px', display: 'flex', flexDirection: 'column', gap: '15px', minHeight: 0 }}>
+              
+              {isFolder ? (
+                <div style={{ background: '#0f172a', padding: '15px', borderRadius: '6px', border: '1px solid #334155' }}>
+                  <h3 style={{ margin: '0 0 15px 0', fontSize: '14px', color: '#cbd5e1', textTransform: 'uppercase' }}>Directory Info</h3>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px', fontSize: '14px' }}><span style={{ color: '#94a3b8' }}>Type:</span><span style={{ fontWeight: 'bold', color: '#3b82f6' }}>Folder</span></div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '14px' }}><span style={{ color: '#94a3b8' }}>Contains:</span><span style={{ fontWeight: 'bold', color: '#f8fafc' }}>{selectedNode.data.child_count || 0} Items</span></div>
                 </div>
-
-                {impactResults && (
-                  <div style={{ background: '#450a0a', padding: '15px', borderRadius: '6px', border: '1px solid #7f1d1d', marginTop: '10px', flexShrink: 0 }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
-                        <h3 style={{ margin: 0, fontSize: '13px', color: '#fca5a5', textTransform: 'uppercase' }}>⚠️ Impacted ({impactResults.length})</h3>
-                        <span style={{ fontSize: '11px', fontWeight: 'bold', color: riskColor, background: 'rgba(0,0,0,0.3)', padding: '2px 6px', borderRadius: '4px' }}>Risk: {riskLevel}</span>
+              ) : (
+                <>
+                  <div style={{ background: '#0f172a', padding: '15px', borderRadius: '6px', border: '1px solid #334155' }}>
+                    <h3 style={{ margin: '0 0 10px 0', fontSize: '13px', color: '#cbd5e1', textTransform: 'uppercase' }}>Transparent Health Score</h3>
+                    <div style={{ fontSize: '13px', color: '#f8fafc' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '5px' }}><span>Base:</span> <span style={{ color: '#10b981' }}>100</span></div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '5px' }}><span>Size Penalty ({selectedNode.data.loc} lines):</span> <span style={{ color: '#ef4444' }}>-{locPenalty}</span></div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '5px' }}><span>Coupling ({selectedNode.data.fan_out} imports):</span> <span style={{ color: '#ef4444' }}>-{depPenalty}</span></div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px' }}><span>Complexity (CC {selectedNode.data.complexity}):</span> <span style={{ color: '#ef4444' }}>-{ccPenalty}</span></div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 'bold', borderTop: '1px solid #334155', paddingTop: '5px' }}><span>Final Score:</span> <span style={{ color: selectedNode.data.healthColor }}>{selectedNode.data.healthScore}/100</span></div>
                     </div>
-                    {impactResults.length === 0 ? (
-                      <span style={{ fontSize: '13px', color: '#f87171' }}>No dependents found. Safe to modify!</span>
-                    ) : (
-                      <ul style={{ margin: 0, paddingLeft: '20px', color: '#fecaca', fontSize: '13px', display: 'flex', flexDirection: 'column', gap: '5px' }}>
-                        {impactResults.map((file: any, i: number) => <li key={i}>{file.label} <span style={{color: '#ef4444'}}>(Dist: {file.distance})</span></li>)}
-                      </ul>
-                    )}
                   </div>
-                )}
-              </>
-            )}
 
-            {/* --- UPGRADED: AI box now perfectly absorbs space and scrolls internally --- */}
-            {explanation && (
-              <div style={{ background: '#1e1b4b', padding: '15px', borderRadius: '6px', border: '1px solid #4c1d95', marginTop: '10px', color: '#e2e8f0', fontSize: '14px', lineHeight: '1.5', flexGrow: 1, overflowY: 'auto', minHeight: 0 }}>
-                <h3 style={{ margin: '0 0 10px 0', fontSize: '13px', color: '#a78bfa', textTransform: 'uppercase', display: 'flex', alignItems: 'center', gap: '5px', flexShrink: 0 }}>✨ AI Analysis</h3>
-                <ReactMarkdown>{explanation}</ReactMarkdown>
-              </div>
-            )}
+                  <div>
+                    <button onClick={handleImpactAnalysis} disabled={isCalculatingImpact} style={{ width: '100%', padding: '10px', background: isCalculatingImpact ? '#475569' : '#ef4444', color: 'white', border: 'none', borderRadius: '6px', fontWeight: 'bold', cursor: isCalculatingImpact ? 'not-allowed' : 'pointer' }}>
+                      {isCalculatingImpact ? '💥 Calculating...' : '💥 Analyze Blast Radius'}
+                    </button>
+                  </div>
 
-            {/* --- UPGRADED: Buttons have flexShrink: 0 to stay pinned at the bottom --- */}
-            <div style={{ display: 'flex', gap: '10px', marginTop: 'auto', paddingTop: '10px', flexShrink: 0 }}>
+                  {impactResults && (
+                    <div style={{ background: '#450a0a', padding: '15px', borderRadius: '6px', border: '1px solid #7f1d1d' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+                          <h3 style={{ margin: 0, fontSize: '13px', color: '#fca5a5', textTransform: 'uppercase' }}>⚠️ Impacted ({impactResults.length})</h3>
+                          <span style={{ fontSize: '11px', fontWeight: 'bold', color: riskColor, background: 'rgba(0,0,0,0.3)', padding: '2px 6px', borderRadius: '4px' }}>Risk: {riskLevel}</span>
+                      </div>
+                      {impactResults.length === 0 ? (
+                        <span style={{ fontSize: '13px', color: '#f87171' }}>No dependents found. Safe to modify!</span>
+                      ) : (
+                        <ul style={{ margin: 0, paddingLeft: '20px', color: '#fecaca', fontSize: '13px', display: 'flex', flexDirection: 'column', gap: '5px' }}>
+                          {impactResults.map((file: any, i: number) => <li key={i}>{file.label} <span style={{color: '#ef4444'}}>(Dist: {file.distance})</span></li>)}
+                        </ul>
+                      )}
+                    </div>
+                  )}
+                </>
+              )}
+
+              {explanation && (
+                <div style={{ background: '#1e1b4b', padding: '15px', borderRadius: '6px', border: '1px solid #4c1d95', color: '#e2e8f0', fontSize: '14px', lineHeight: '1.5' }}>
+                  <h3 style={{ margin: '0 0 10px 0', fontSize: '13px', color: '#a78bfa', textTransform: 'uppercase', display: 'flex', alignItems: 'center', gap: '5px' }}>✨ AI Analysis</h3>
+                  <ReactMarkdown>{explanation}</ReactMarkdown>
+                </div>
+              )}
+            </div>
+
+            <div style={{ padding: '15px 20px', borderTop: '1px solid #334155', background: '#0f172a', display: 'flex', gap: '10px', flexShrink: 0 }}>
                 <button onClick={handleExplain} disabled={isExplaining || isRefactoring} style={{ flex: 1, padding: '12px', background: isExplaining ? '#475569' : 'linear-gradient(135deg, #8b5cf6 0%, #6366f1 100%)', color: 'white', border: 'none', borderRadius: '6px', fontWeight: 'bold', cursor: (isExplaining || isRefactoring) ? 'not-allowed' : 'pointer', boxShadow: '0 4px 6px -1px rgba(0, 0, 0, 0.1)', fontSize: '13px' }}>
                   {isExplaining ? '✨...' : '✨ Explain AI'}
                 </button>
                 {!isFolder && (
-                    <button onClick={handleRefactor} disabled={isExplaining || isRefactoring} style={{ flex: 1, padding: '12px', background: isRefactoring ? '#475569' : '#0f172a', color: '#10b981', border: '1px solid #10b981', borderRadius: '6px', fontWeight: 'bold', cursor: (isExplaining || isRefactoring) ? 'not-allowed' : 'pointer', fontSize: '13px' }}>
+                    <button onClick={handleRefactor} disabled={isExplaining || isRefactoring} style={{ flex: 1, padding: '12px', background: isRefactoring ? '#475569' : '#1e293b', color: '#10b981', border: '1px solid #10b981', borderRadius: '6px', fontWeight: 'bold', cursor: (isExplaining || isRefactoring) ? 'not-allowed' : 'pointer', fontSize: '13px' }}>
                     {isRefactoring ? '🛠️...' : '🛠️ Refactor'}
                     </button>
                 )}
             </div>
+            
           </div>
         )}
       </div>
